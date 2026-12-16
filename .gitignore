@@ -1,0 +1,6 @@
+github_token.txt
+build/
+.DS_Store
+*.elf
+*.nro
+*.nacp

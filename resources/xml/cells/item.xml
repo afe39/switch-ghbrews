@@ -1,0 +1,52 @@
+<brls:Box
+    width="auto"
+    height="auto"
+    axis="row"
+    alignItems="center"
+    focusable="true"
+    paddingTop="12"
+    paddingBottom="12"
+    paddingLeft="20"
+    paddingRight="20">
+
+    <brls:Image
+        id="icon"
+        width="56"
+        height="56"
+        marginRight="16"
+        scalingType="fit"
+        visibility="gone" />
+
+    <brls:Box
+        width="auto"
+        height="auto"
+        axis="column"
+        grow="1.0">
+
+        <brls:Label
+            id="title"
+            width="auto"
+            height="auto"
+            fontSize="22"
+            singleLine="true" />
+
+        <brls:Label
+            id="subtitle"
+            width="auto"
+            height="auto"
+            fontSize="16"
+            singleLine="true"
+            marginTop="6"
+            textColor="@theme/brls/text_disabled" />
+
+    </brls:Box>
+
+    <brls:Label
+        id="detail"
+        width="auto"
+        height="auto"
+        fontSize="18"
+        marginLeft="20"
+        singleLine="true" />
+
+</brls:Box>

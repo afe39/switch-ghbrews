@@ -1,0 +1,22 @@
+<brls:AppletFrame
+    footerHidden="false">
+    <brls:TabFrame
+        title="GH Browser"
+        icon="@res/img/icon_96.png">
+
+        <brls:Tab label="Popolari">
+            <PopularTab />
+        </brls:Tab>
+
+        <brls:Tab label="Cerca">
+            <SearchTab />
+        </brls:Tab>
+
+        <brls:Separator />
+
+        <brls:Tab label="Installati">
+            <InstalledTab />
+        </brls:Tab>
+
+    </brls:TabFrame>
+</brls:AppletFrame>
