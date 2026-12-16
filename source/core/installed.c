@@ -22,6 +22,8 @@ void data_migrate(void) {
     char from[256], to[256];
     struct stat st;
     mkdir("sdmc:/config", 0777);
+    /* GH Browser -> GHBrews: the whole data folder moves to the new name */
+    if (stat(GHB_DATA_DIR, &st) != 0 && stat(GHB_PREV_DATA_DIR, &st) == 0) rename(GHB_PREV_DATA_DIR, GHB_DATA_DIR);
     mkdir(GHB_DATA_DIR, 0777);
     for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
         snprintf(from, sizeof from, GHB_OLD_DATA_DIR "/%s", files[i]);
@@ -31,7 +33,7 @@ void data_migrate(void) {
     remove(GHB_OLD_DATA_DIR "/log.txt");
     remove(GHB_OLD_DATA_DIR "/installed.json.tmp");
     remove(GHB_OLD_DATA_DIR "/scan.json.tmp");
-    rmdir(GHB_OLD_DATA_DIR); /* riesce solo se è rimasta vuota (cioè l'.nro non è lì) */
+    rmdir(GHB_OLD_DATA_DIR); /* succeeds only if it is empty (i.e. the .nro is not there) */
 }
 
 void inst_load(void) {
@@ -82,7 +84,7 @@ int inst_save(void) {
         fputs(",\"ext\":", f);     json_write_str(f, it->ext);
         fputs(",\"latest\":", f);  json_write_str(f, it->latest);
         fputs(",\"checked\":", f); json_write_str(f, it->checked);
-        /* l'errore non si salva: al prossimo avvio la voce risulta da controllare */
+        /* errors are not saved: on the next start the entry shows as not checked */
         fprintf(f, ",\"status\":%d", it->status == 1 || it->status == 2 ? it->status : 0);
         fputs(i + 1 < g_inst_count ? "},\n" : "}\n", f);
     }
@@ -108,7 +110,7 @@ void inst_record(const char *repo, const char *tag, const char *asset, const cha
     installed_t *it = inst_find(repo, ext);
     char latest[sizeof it->latest] = "", checked[sizeof it->checked] = "";
     if (it) {
-        /* l'esito dell'ultimo controllo resta valido: si confronta col nuovo tag */
+        /* the last check result stays valid: it is compared with the new tag */
         copy(latest, sizeof latest, it->latest);
         copy(checked, sizeof checked, it->checked);
     } else {

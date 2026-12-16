@@ -18,14 +18,98 @@
 #include "media.hpp"
 #include "store.hpp"
 
+/* ------------------------------------------------------------------ helpers */
+
+// "YYYY-MM-DD HH:MM" in the format of the current language; any other text as is
+static std::string showStamp(const std::string& s) {
+    if (s.size() < 16 || s[4] != '-' || s[7] != '-') return s;
+    return tr("common/datetime", s.substr(0, 4), s.substr(5, 2), s.substr(8, 2), s.substr(11, 5));
+}
+
+/* ------------------------------------------------------------------ launching .nro */
+
+// only when started from hbmenu: other loaders cannot be asked for the next .nro
+static bool canLaunchNro() {
+#ifdef __SWITCH__
+    return envHasNextLoad();
+#else
+    return false;
+#endif
+}
+
+// closes the app and has hbloader load the chosen file (after confirmation)
+static void launchNro(const std::string& repo, const std::string& ext, const std::string& path) {
+#ifdef __SWITCH__
+    if (!canLaunchNro()) return;
+    if (strcasecmp(ext.c_str(), "nro") != 0) {
+        showMessage(tr("launch/only_nro"));
+        return;
+    }
+    struct stat stt;
+    if (stat(path.c_str(), &stt) != 0) {
+        showMessage(tr("launch/file_gone", path));
+        return;
+    }
+    std::string warn = store::downloadsPending() ? tr("launch/downloads_stop") : "";
+    showConfirm(tr("launch/confirm", repo, path, warn), tr("common/launch"), [path]() {
+        std::string argv = "\"" + path + "\"";
+        Result rc = envSetNextLoad(path.c_str(), argv.c_str());
+        if (R_FAILED(rc)) {
+            showMessage(tr("launch/failed", R_DESCRIPTION(rc)));
+            return;
+        }
+        dlog("launching %s", path.c_str());
+        brls::Application::quit();
+    });
+#else
+    (void)repo; (void)ext; (void)path;
+#endif
+}
+
+// asks for confirmation, then deletes the file from the SD and the entry from tracking
+static void confirmDelete(const std::string& repo, const std::string& ext, const std::string& path) {
+    if (!store::selfPath.empty() && !strcasecmp(path.c_str(), store::selfPath.c_str())) {
+        showMessage(tr("delete/self"));
+        return;
+    }
+    bool exists = store::fileExists(path);
+    showConfirm(tr("delete/confirm", repo, ext,
+                   exists ? tr("delete/file_removed", path) : tr("delete/file_missing")),
+                tr("common/delete"), [repo, ext, path]() {
+                    if (store::fileExists(path) && remove(path.c_str()) != 0) {
+                        showMessage(tr("delete/failed", path));
+                        return;
+                    }
+                    // folder of the .nro (sdmc:/switch/<repo>/): remove it if empty
+                    size_t slash = path.rfind('/');
+                    std::string dir = slash == std::string::npos ? "" : path.substr(0, slash);
+                    if (dir.rfind("sdmc:/switch/", 0) == 0) rmdir(dir.c_str());  // fails if not empty
+                    for (int j = 0; j < g_inst_count; j++)
+                        if (repo == g_inst[j].repo && ext == g_inst[j].ext) { inst_remove(j); break; }
+                    dlog("deleted %s", path.c_str());
+                    store::changed();
+                });
+}
+
 /* ------------------------------------------------------------------ RepoView */
 
 RepoView::RepoView(const std::string& repo) : repo(repo) {
     getAppletFrameItem()->title = repo;
     onSelect = [this](int i) { this->present(new AssetsView(this->repo, releases[i])); };
-    // R: la release selezionata è quella installata (come "Cambia release" negli Installati)
-    registerAction("Cambia release", brls::BUTTON_RB, [this](brls::View*) {
+    // R: the selected release is the installed one (like "Change release" in Installed)
+    registerAction(tr("common/change_release"), brls::BUTTON_RB, [this](brls::View*) {
         retagFocused();
+        return true;
+    }, true);
+    // -: deletes the installed file of this repository (if more than one, the user picks which)
+    registerAction(tr("common/delete"), brls::BUTTON_BACK, [this](brls::View*) {
+        deleteInstalled();
+        return true;
+    }, true);
+    // ZR: launches the installed .nro of this repository
+    registerAction(tr("common/launch"), brls::BUTTON_RT, [this](brls::View*) {
+        installed_t* it = inst_find(this->repo.c_str(), "nro");
+        if (it) launchNro(this->repo, it->ext, it->path);
         return true;
     }, true);
     store::listen(alive, [this]() { refresh(); });
@@ -38,18 +122,18 @@ RepoView::RepoView(const std::string& repo) : repo(repo) {
 void RepoView::updateHeader() {
     std::string text;
     if (!media::ready(repo)) {
-        text = "Carico la descrizione...";
+        text = tr("repo/loading_desc");
     } else {
         std::string d = media::description(repo), s = media::summary(repo);
         text = d;
         if (!s.empty() && s != d) text += (text.empty() ? "" : "\n\n") + s;
-        if (text.empty()) text = "Nessuna descrizione.";
+        if (text.empty()) text = tr("repo/no_desc");
     }
     setHeader(repo, text);
 }
 
 void RepoView::load() {
-    setLoading("Carico le release...");
+    setLoading(tr("repo/loading_releases"));
     struct R {
         gh::Status st;
         std::vector<gh::Release> list;
@@ -77,7 +161,7 @@ void RepoView::retagFocused() {
     int row = focusedRow();
     if (row < 0 || row >= (int)releases.size()) return;
     std::string tag = releases[row].tag;
-    // voci tracciate di questo repo (.nro, .nsp, ...)
+    // tracked entries of this repo (.nro, .nsp, ...)
     std::vector<std::string> exts;
     for (int i = 0; i < g_inst_count; i++)
         if (!strcasecmp(g_inst[i].repo, repo.c_str())) exts.push_back(g_inst[i].ext);
@@ -87,19 +171,19 @@ void RepoView::retagFocused() {
         installed_t* it = inst_find(r.c_str(), exts[0].c_str());
         if (!it || tag == it->tag) return;
         std::string ext = exts[0];
-        showConfirm("Segnare " + tag + " come release installata di " + r + " (." + ext + ")?\n\nAdesso: " + it->tag,
-                    "Conferma", [r, ext, tag]() { store::retag(r, ext, tag); });
+        showConfirm(tr("repo/retag_confirm", tag, r, ext, it->tag),
+                    tr("common/confirm"), [r, ext, tag]() { store::retag(r, ext, tag); });
         return;
     }
-    // più voci: si sceglie quale (la scelta stessa fa da conferma)
+    // several entries: the user picks one (the choice itself is the confirmation)
     std::vector<std::string> labels;
     for (auto& e : exts) {
         installed_t* it = inst_find(r.c_str(), e.c_str());
-        labels.push_back("." + e + "   adesso " + std::string(it ? it->tag : "?"));
+        labels.push_back(tr("repo/retag_item", e, it ? it->tag : "?"));
     }
     Alive a = alive;
     auto* dd = new brls::Dropdown(
-        "Installata " + tag + ": quale file?", labels, [](int) {}, 0,
+        tr("repo/retag_which", tag), labels, [](int) {}, 0,
         [a, exts, r, tag](int sel) {
             if (!*a || sel < 0 || sel >= (int)exts.size()) return;
             store::retag(r, exts[sel], tag);
@@ -107,9 +191,34 @@ void RepoView::retagFocused() {
     brls::Application::pushActivity(new brls::Activity(dd));
 }
 
+void RepoView::deleteInstalled() {
+    std::vector<std::string> exts;
+    for (int i = 0; i < g_inst_count; i++)
+        if (!strcasecmp(g_inst[i].repo, repo.c_str())) exts.push_back(g_inst[i].ext);
+    if (exts.empty()) return;
+    std::string r = repo;
+    if (exts.size() == 1) {
+        if (installed_t* it = inst_find(r.c_str(), exts[0].c_str())) confirmDelete(r, it->ext, it->path);
+        return;
+    }
+    std::vector<std::string> labels;
+    for (auto& e : exts) {
+        installed_t* it = inst_find(r.c_str(), e.c_str());
+        labels.push_back("." + e + "   " + std::string(it ? it->path : "?"));
+    }
+    Alive a = alive;
+    auto* dd = new brls::Dropdown(
+        tr("repo/delete_which"), labels, [](int) {}, 0,
+        [a, exts, r](int sel) {
+            if (!*a || sel < 0 || sel >= (int)exts.size()) return;
+            if (installed_t* it = inst_find(r.c_str(), exts[sel].c_str())) confirmDelete(r, it->ext, it->path);
+        });
+    brls::Application::pushActivity(new brls::Activity(dd));
+}
+
 void RepoView::refresh() {
     if (releases.empty()) {
-        setEmpty("Questo repository non ha release pubblicate.");
+        setEmpty(tr("repo/no_releases"));
         return;
     }
     std::vector<Row> rows;
@@ -119,22 +228,22 @@ void RepoView::refresh() {
         bool inst = inst_has_tag(repo.c_str(), r.tag.c_str());
         Row row;
         row.title = r.tag + (r.name.empty() || r.name == r.tag ? "" : "  -  " + r.name);
-        row.subtitle = r.date + "   " + std::to_string(r.assets.size()) + " file, " + std::to_string(wanted) +
-                       " nro/nsp";
-        if (inst) { row.detail = "installata"; row.tone = Tone::OK; }
-        else if (r.prerelease) { row.detail = "prerelease"; row.tone = Tone::WARN; }
+        row.subtitle = tr("repo/release_sub", r.date, r.assets.size(), wanted);
+        if (inst) { row.detail = tr("repo/installed"); row.tone = Tone::OK; }
+        else if (r.prerelease) { row.detail = tr("repo/prerelease"); row.tone = Tone::WARN; }
         rows.push_back(row);
     }
     bool tracked = false;
     for (int i = 0; i < g_inst_count && !tracked; i++) tracked = !strcasecmp(g_inst[i].repo, repo.c_str());
-    setStatus(std::to_string(releases.size()) + " release" +
-              (tracked ? "   R: segna la selezionata come installata" : ""));
+    bool launch = canLaunchNro() && inst_find(repo.c_str(), "nro");
+    setStatus(tr("repo/status", releases.size()) + (tracked ? tr("repo/status_retag") : "") +
+              (launch ? tr("repo/status_launch") : "") + (tracked ? tr("repo/status_delete") : ""));
     setRows(rows);
 }
 
 /* ------------------------------------------------------------------ AssetsView */
 
-// nome senza numeri di versione: "app-v1.2.3.nro" e "app-v1.3.0.nro" diventano uguali
+// name without version numbers: "app-v1.2.3.nro" and "app-v1.3.0.nro" become equal
 static std::string nameKey(const std::string& name) {
     std::string s, out;
     for (char c : name) s += (char)std::tolower((unsigned char)c);
@@ -152,7 +261,7 @@ static std::string nameKey(const std::string& name) {
     return out;
 }
 
-// 2 = stesso nome, 1 = stesso nome a meno della versione, 0 = diverso
+// 2 = same name, 1 = same name except for the version, 0 = different
 static int sameAsInstalled(const std::string& asset, const std::string& installed) {
     if (installed.empty()) return 0;
     if (!strcasecmp(asset.c_str(), installed.c_str())) return 2;
@@ -166,7 +275,7 @@ AssetsView::AssetsView(const std::string& repo, const gh::Release& release, cons
         if (visible.empty()) return;
         store::download(this->repo, this->release.tag, this->release.assets[visible[i]]);
     };
-    registerAction("Tutti i file", brls::BUTTON_Y, [this](brls::View*) {
+    registerAction(tr("assets/all_files"), brls::BUTTON_Y, [this](brls::View*) {
         showAll = !showAll;
         refresh();
         return true;
@@ -179,17 +288,17 @@ void AssetsView::refresh() {
     visible.clear();
     for (size_t i = 0; i < release.assets.size(); i++)
         if (showAll || gh::isWanted(release.assets[i].name)) visible.push_back((int)i);
-    // il file corrispondente all'installato in cima
+    // the file matching the installed one goes on top
     std::stable_sort(visible.begin(), visible.end(), [this](int a, int b) {
         return sameAsInstalled(release.assets[a].name, preferName) > sameAsInstalled(release.assets[b].name, preferName);
     });
 
     std::string notes = firstLines(release.body, 3, 110);
-    setStatus((showAll ? "Tutti i file" : "Solo .nro / .nsp (Y per vedere tutti i file)") +
+    setStatus((showAll ? tr("assets/all_files") : tr("assets/only_wanted")) +
               (notes.empty() ? "" : "\n\n" + notes));
 
     if (visible.empty()) {
-        setEmpty(showAll ? "Nessun file in questa release." : "Nessun .nro/.nsp: premi Y per vedere tutti i file.");
+        setEmpty(showAll ? tr("assets/empty_all") : tr("assets/empty_wanted"));
         return;
     }
     std::vector<Row> rows;
@@ -200,10 +309,9 @@ void AssetsView::refresh() {
         bool inst = it && release.tag == it->tag && a.name == it->asset;
         Row row;
         row.title = a.name;
-        row.subtitle = gh::humanSize(a.size) + "   " + std::to_string(a.downloads) + " download   -> " +
-                       gh::destDir(repo, a.name) + "/";
-        if (inst) { row.detail = "installato"; row.tone = Tone::OK; }
-        else if (sameAsInstalled(a.name, preferName)) { row.detail = "come l'installato"; row.tone = Tone::OK; }
+        row.subtitle = tr("assets/asset_sub", gh::humanSize(a.size), a.downloads, gh::destDir(repo, a.name));
+        if (inst) { row.detail = tr("assets/installed"); row.tone = Tone::OK; }
+        else if (sameAsInstalled(a.name, preferName)) { row.detail = tr("assets/like_installed"); row.tone = Tone::OK; }
         rows.push_back(row);
     }
     setRows(rows);
@@ -213,18 +321,18 @@ void AssetsView::refresh() {
 
 namespace {
 std::vector<gh::RepoHit> g_pop;
-std::vector<gh::RepoHit> g_popLive;  // ricerca in corso: i repo già verificati, in ordine
+std::vector<gh::RepoHit> g_popLive;  // search in progress: the repos checked so far, in order
 bool g_popLoading = false, g_popLoaded = false;
 std::string g_popProgress;
-std::string g_popSaved;  // quando è stata fatta l'ultima ricerca ("" se mai)
+std::string g_popSaved;  // when the last search was made, "YYYY-MM-DD HH:MM" ("" if never)
 PopularTab* g_popTab = nullptr;
 Alive g_popForever = makeAlive();
 
-// Quello che la lista mostra: durante una ricerca i repo nuovi appena ce n'è almeno
-// uno, altrimenti l'ultima lista completa.
+// What the list shows: during a search the new repos as soon as there is at least
+// one, otherwise the last complete list.
 const std::vector<gh::RepoHit>& popShown() { return g_popLoading && !g_popLive.empty() ? g_popLive : g_pop; }
 
-// L'ultima lista dei popolari resta su file: si rifà la ricerca solo con X.
+// The last Popular list is kept on file: the search is redone only with X.
 const char* POP_CACHE = GHB_DATA_DIR "/popular.json";
 
 bool loadPopCache() {
@@ -256,7 +364,7 @@ bool loadPopCache() {
     std::string saved = json_str(root, "saved");
     int version = (int)json_num(root, "version");
     json_free(root);
-    // versione 2: solo repo con .nro/.nsp nell'ultima release; le liste vecchie si rifanno
+    // version 2: only repos with .nro/.nsp in the latest release; older lists are rebuilt
     if (version != 2) return false;
     if (hits.empty()) return false;
     g_pop = hits;
@@ -300,7 +408,7 @@ std::string nowText() {
     time_t t = time(nullptr);
     struct tm* lt = localtime(&t);
     char b[32] = "";
-    if (lt) strftime(b, sizeof b, "%d/%m/%Y %H:%M", lt);
+    if (lt) strftime(b, sizeof b, "%Y-%m-%d %H:%M", lt);
     return b;
 }
 }  // namespace
@@ -312,12 +420,12 @@ PopularTab::PopularTab() {
         const auto& list = popShown();
         if (i >= 0 && i < (int)list.size()) this->present(new RepoView(list[i].fullName));
     };
-    registerAction("Aggiorna", brls::BUTTON_X, [this](brls::View*) {
+    registerAction(tr("popular/refresh"), brls::BUTTON_X, [this](brls::View*) {
         load();
         return true;
     });
     if (!g_popLoaded && !g_popLoading) {
-        // prima volta in questa sessione: l'ultima lista salvata, altrimenti la ricerca
+        // first time in this session: the last saved list, otherwise the search
         if (loadPopCache()) {
             g_popLoaded = true;
             refresh();
@@ -337,7 +445,7 @@ void PopularTab::load() {
     if (g_popLoading) return;
     g_popLoading = true;
     g_popLive.clear();
-    g_popProgress = "Cerco gli homebrew più popolari su GitHub...";
+    g_popProgress = tr("popular/searching");
     refresh();
     struct R {
         gh::Status st;
@@ -348,7 +456,7 @@ void PopularTab::load() {
         []() {
             R r;
             r.st = gh::popular(r.hits, [](int i, int n, const std::string& name) {
-                std::string p = "Ultima release " + std::to_string(i) + "/" + std::to_string(n) + ": " + name;
+                std::string p = tr("common/latest_release_progress", i, n, name);
                 brls::sync([p]() {
                     g_popProgress = p;
                     if (g_popTab) g_popTab->refresh();
@@ -371,7 +479,7 @@ void PopularTab::load() {
                 savePopCache();
             }
             if (!r.st.ok) showMessage(r.st.error);
-            else if (!r.st.error.empty()) showMessage(r.st.error + "\nAlcuni repository non hanno l'ultima release.");
+            else if (!r.st.error.empty()) showMessage(r.st.error + tr("popular/partial"));
             if (g_popTab) g_popTab->refresh();
         });
 }
@@ -380,7 +488,7 @@ void PopularTab::refresh() {
     const auto& list = popShown();
     if (list.empty()) {
         setStatus("");
-        setLoading(g_popLoading ? g_popProgress : "Nessun risultato. Premi X per riprovare.");
+        setLoading(g_popLoading ? g_popProgress : tr("popular/empty"));
         return;
     }
     std::vector<Row> rows;
@@ -389,13 +497,13 @@ void PopularTab::refresh() {
         r.title = h.fullName;
         r.media = h.fullName;
         r.subtitle = h.description.empty() ? h.language : h.description;
-        r.detail = std::to_string(h.stars) + " stelle";
-        // già tracciato? (una qualunque voce del repo: .nro, .nsp, ...)
+        r.detail = tr("common/stars", h.stars);
+        // already tracked? (any entry of the repo: .nro, .nsp, ...)
         const installed_t* mine = nullptr;
         for (int i = 0; i < g_inst_count && !mine; i++)
             if (!strcasecmp(g_inst[i].repo, h.fullName.c_str())) mine = &g_inst[i];
         if (mine) {
-            r.detail += "   installato " + std::string(mine->tag);
+            r.detail += tr("popular/installed", mine->tag);
             if (h.relState == 1 && h.relTag != mine->tag) {
                 r.detail += " -> " + h.relTag;
                 r.tone = Tone::WARN;
@@ -405,21 +513,20 @@ void PopularTab::refresh() {
         } else if (h.relState == 1) {
             r.detail += "   " + h.relTag + "   " + h.relDate;
         } else if (h.relState == 2) {
-            r.detail += "   nessuna release";
+            r.detail += "   " + tr("common/no_release");
             r.tone = Tone::DIM;
         }
         rows.push_back(r);
     }
     setStatus(g_popLoading ? g_popProgress
-                           : "Homebrew Switch per stelle" +
-                                 (g_popSaved.empty() ? std::string() : ", aggiornati il " + g_popSaved) +
-                                 ".   X: aggiorna");
+                           : tr("popular/status", g_popSaved.empty() ? std::string()
+                                                                    : tr("popular/status_saved", showStamp(g_popSaved))));
     setRows(rows);
 }
 
 /* ------------------------------------------------------------------ SearchTab */
 
-// lo stato della ricerca sopravvive alla tab (borealis può ricrearla)
+// the search state outlives the tab (borealis may recreate it)
 namespace {
 std::string g_query, g_progress;
 std::vector<gh::RepoHit> g_hits;
@@ -435,7 +542,7 @@ SearchTab::SearchTab() {
         if (i == 0) ask();
         else this->present(new RepoView(g_hits[i - 1].fullName));
     };
-    registerAction("Cerca", brls::BUTTON_Y, [this](brls::View*) {
+    registerAction(tr("search/search"), brls::BUTTON_Y, [this](brls::View*) {
         ask();
         return true;
     });
@@ -448,13 +555,13 @@ SearchTab::~SearchTab() {
 
 void SearchTab::ask() {
     if (g_searching) return;
-    askText("Nome del repository, owner/repo o link github.com", g_query, [](std::string q) {
+    askText(tr("search/prompt"), g_query, [](std::string q) {
         if (!g_searchTab) return;
-        // con una "/" è un repository preciso: lo apre direttamente
+        // with a "/" it is a specific repository: open it directly
         std::string repo;
         if (q.find('/') != std::string::npos) {
             if (!gh::normalizeRepo(q, repo)) {
-                showMessage("Scrivi il repository come owner/repo,\nper esempio switchbrew/nx-hbmenu.");
+                showMessage(tr("search/bad_repo"));
                 return;
             }
             g_query = repo;
@@ -470,7 +577,7 @@ void SearchTab::run(const std::string& query) {
     g_query = query;
     g_hits.clear();
     g_searching = true;
-    g_progress = "Cerco \"" + query + "\" su GitHub...";
+    g_progress = tr("search/searching", query);
     refresh();
 
     struct R {
@@ -483,7 +590,7 @@ void SearchTab::run(const std::string& query) {
         [query]() {
             R r;
             r.st = gh::search(query, r.hits, r.total, [](int i, int n, const std::string& name) {
-                std::string p = "Ultima release " + std::to_string(i) + "/" + std::to_string(n) + ": " + name;
+                std::string p = tr("common/latest_release_progress", i, n, name);
                 brls::sync([p]() {
                     g_progress = p;
                     if (g_searchTab) g_searchTab->refresh();
@@ -498,7 +605,7 @@ void SearchTab::run(const std::string& query) {
             g_progress.clear();
             if (!r.st.ok) showMessage(r.st.error);
             else if (!r.st.error.empty())
-                showMessage(r.st.error + "\nAlcuni risultati non hanno la data dell'ultima release e sono in fondo.");
+                showMessage(r.st.error + tr("search/partial"));
             if (g_searchTab) g_searchTab->refresh();
         });
 }
@@ -506,9 +613,8 @@ void SearchTab::run(const std::string& query) {
 void SearchTab::refresh() {
     std::vector<Row> rows;
     Row head;
-    head.title = g_searching ? "Ricerca in corso..." : "Cerca o apri un repository";
-    head.subtitle = g_query.empty() ? "Un nome da cercare, oppure owner/repo o un link github.com da aprire"
-                                    : "Ultima: " + g_query;
+    head.title = g_searching ? tr("search/in_progress") : tr("search/head");
+    head.subtitle = g_query.empty() ? tr("search/head_sub") : tr("search/last", g_query);
     rows.push_back(head);
 
     for (auto& h : g_hits) {
@@ -517,15 +623,14 @@ void SearchTab::refresh() {
         r.media = h.fullName;
         r.subtitle = h.description.empty() ? h.language : h.description;
         if (h.relState == 1) r.detail = h.relTag + "   " + h.relDate;
-        else if (h.relState == 2) { r.detail = "nessuna release"; r.tone = Tone::DIM; }
+        else if (h.relState == 2) { r.detail = tr("common/no_release"); r.tone = Tone::DIM; }
         else { r.detail = "?"; r.tone = Tone::DIM; }
-        r.detail += "   " + std::to_string(h.stars) + " stelle";
+        r.detail += "   " + tr("common/stars", h.stars);
         rows.push_back(r);
     }
     if (g_searching) setStatus(g_progress);
     else if (!g_query.empty())
-        setStatus(std::to_string(g_total) + " risultati, " + std::to_string(g_hits.size()) +
-                  " con .nro/.nsp tra i primi 50, ordinati per data dell'ultima release");
+        setStatus(tr("search/status", g_total, g_hits.size()));
     else setStatus("");
     setRows(rows);
 }
@@ -548,24 +653,24 @@ InstalledTab::InstalledTab() {
             this->present(new RepoView(g_inst[i].repo));
         }
     };
-    registerAction("Aggiornamenti", brls::BUTTON_X, [this](brls::View*) {
+    registerAction(tr("installed/updates"), brls::BUTTON_X, [this](brls::View*) {
         checkUpdates();
         return true;
     });
-    registerAction("Azioni", brls::BUTTON_Y, [this](brls::View*) {
+    registerAction(tr("installed/actions"), brls::BUTTON_Y, [this](brls::View*) {
         showActions();
         return true;
     });
-    // scorciatoie: attive ma non mostrate nella barra (non ci starebbero)
-    registerAction("Cambia release", brls::BUTTON_RB, [this](brls::View*) {
+    // shortcuts: active but not shown in the bottom bar (they would not fit)
+    registerAction(tr("common/change_release"), brls::BUTTON_RB, [this](brls::View*) {
         runAction(ACT_RETAG, entryAt(focusedRow()));
         return true;
     }, true);
-    registerAction("Avvia", brls::BUTTON_RT, [this](brls::View*) {
+    registerAction(tr("common/launch"), brls::BUTTON_RT, [this](brls::View*) {
         runAction(ACT_LAUNCH, entryAt(focusedRow()));
         return true;
     }, true);
-    registerAction("Rimuovi", brls::BUTTON_BACK, [this](brls::View*) {
+    registerAction(tr("common/delete"), brls::BUTTON_BACK, [this](brls::View*) {
         runAction(ACT_REMOVE, entryAt(focusedRow()));
         return true;
     }, true);
@@ -574,34 +679,28 @@ InstalledTab::InstalledTab() {
     refresh();
 }
 
-bool InstalledTab::canLaunch() {
-#ifdef __SWITCH__
-    return envHasNextLoad();  // solo se lanciati da hbmenu
-#else
-    return false;
-#endif
-}
+bool InstalledTab::canLaunch() { return canLaunchNro(); }
 
-// menu delle azioni sulla voce selezionata
+// action menu for the selected entry
 void InstalledTab::showActions() {
     int i = entryAt(focusedRow());
     if (i < 0) return;
     std::vector<std::string> labels;
     std::vector<int> ids;
-    if (canLaunch() && !strcasecmp(g_inst[i].ext, "nro")) { labels.push_back("Avvia"); ids.push_back(ACT_LAUNCH); }
-    labels.push_back("Release");
+    if (canLaunch() && !strcasecmp(g_inst[i].ext, "nro")) { labels.push_back(tr("common/launch")); ids.push_back(ACT_LAUNCH); }
+    labels.push_back(tr("installed/releases"));
     ids.push_back(ACT_RELEASES);
-    labels.push_back("Cambia release");
+    labels.push_back(tr("common/change_release"));
     ids.push_back(ACT_RETAG);
-    labels.push_back("Rimuovi dal tracking");
+    labels.push_back(tr("common/delete"));
     ids.push_back(ACT_REMOVE);
 
-    // la voce si ritrova per nome: la lista può cambiare mentre il menu è aperto
+    // the entry is looked up again by name: the list may change while the menu is open
     std::string repo = g_inst[i].repo, ext = g_inst[i].ext;
     Alive a = alive;
     auto* dd = new brls::Dropdown(
         repo + " (." + ext + ")", labels, [](int) {}, 0,
-        // eseguita a menu chiuso, così dialog e pagine nuove non si incrociano con la sua chiusura
+        // runs once the menu is closed, so new dialogs and pages do not clash with its closing
         [this, a, ids, repo, ext](int sel) {
             if (!*a || sel < 0 || sel >= (int)ids.size()) return;
             installed_t* it = inst_find(repo.c_str(), ext.c_str());
@@ -629,55 +728,23 @@ void InstalledTab::runAction(int action, int i) {
             break;
         }
 
-        case ACT_LAUNCH: {
-#ifdef __SWITCH__
-            // si chiude l'app e l'hbloader carica il file scelto
-            if (!canLaunch()) return;
-            if (strcasecmp(ext.c_str(), "nro") != 0) {
-                showMessage("Si possono avviare solo gli .nro.");
-                return;
-            }
-            struct stat stt;
-            if (stat(path.c_str(), &stt) != 0) {
-                showMessage("Il file non c'è più:\n" + path);
-                return;
-            }
-            std::string warn = store::downloadsPending() ? "\n\nI download in corso verranno interrotti." : "";
-            showConfirm("Chiudere GH Browser e avviare " + repo + "?\n\n" + path + warn, "Avvia", [path]() {
-                std::string argv = "\"" + path + "\"";
-                Result rc = envSetNextLoad(path.c_str(), argv.c_str());
-                if (R_FAILED(rc)) {
-                    showMessage("Avvio non riuscito (errore " + std::to_string(R_DESCRIPTION(rc)) + ").");
-                    return;
-                }
-                dlog("avvio %s", path.c_str());
-                brls::Application::quit();
-            });
-#endif
+        case ACT_LAUNCH:
+            launchNro(repo, ext, path);
             break;
-        }
 
         case ACT_REMOVE:
-            showConfirm("Smettere di tracciare " + repo + " (." + ext + ")?\n\nIl file sulla SD non viene cancellato:\n" +
-                            path,
-                        "Rimuovi", [repo, ext]() {
-                            for (int j = 0; j < g_inst_count; j++)
-                                if (repo == g_inst[j].repo && ext == g_inst[j].ext) { inst_remove(j); break; }
-                            store::changed();
-                        });
+            confirmDelete(repo, ext, path);
             break;
     }
 }
 
-// "   ultimo controllo GG/MM/AAAA HH:MM" (il più recente tra le voci), vuoto se mai controllato
+// "   last check <date>" (the most recent among the entries), empty if never checked
 std::string InstalledTab::lastCheckText() {
     std::string last;
     for (int i = 0; i < g_inst_count; i++)
         if (strcmp(g_inst[i].checked, last.c_str()) > 0) last = g_inst[i].checked;
     if (last.size() < 16) return "";
-    // AAAA-MM-GG HH:MM -> GG/MM/AAAA HH:MM
-    return "   ultimo controllo " + last.substr(8, 2) + "/" + last.substr(5, 2) + "/" + last.substr(0, 4) + " " +
-           last.substr(11, 5);
+    return tr("installed/last_check", showStamp(last));
 }
 
 int InstalledTab::entryAt(int row) const {
@@ -688,8 +755,8 @@ int InstalledTab::entryAt(int row) const {
 bool InstalledTab::downloadRow(Row& out) const {
     store::DownloadInfo d;
     if (!store::downloadStatus(d)) return false;
-    out.title = "Download: " + d.name;
-    out.subtitle = d.text + (d.queued ? "   (altri " + std::to_string(d.queued) + " in coda)" : "");
+    out.title = tr("installed/download_row", d.name);
+    out.subtitle = d.text + (d.queued ? tr("installed/download_queued", d.queued) : "");
     out.media = d.repo;
     out.tone = Tone::OK;
     return true;
@@ -703,32 +770,32 @@ void InstalledTab::updateDownloadRow() {
 void InstalledTab::checkUpdates() {
     if (checking || !g_inst_count) return;
     checking = true;
-    setStatus("Controllo aggiornamenti...");
+    setStatus(tr("installed/checking"));
     store::checkUpdates(
         alive, [this](int i, int n, const std::string& repo) {
-            setStatus("Controllo " + std::to_string(i) + "/" + std::to_string(n) + ": " + repo);
+            setStatus(tr("installed/checking_n", i, n, repo));
         },
         [this](const std::string& error) {
             checking = false;
             refresh();
-            if (!error.empty()) showMessage(error + "\nControllo interrotto.");
+            if (!error.empty()) showMessage(error + tr("installed/check_stopped"));
         });
 }
 
 void InstalledTab::refresh() {
     std::vector<Row> rows;
     Row scan;
-    scan.title = "Scansiona la SD";
-    scan.subtitle = "Cerca su GitHub il repository degli .nro già presenti in sdmc:/switch";
+    scan.title = tr("installed/scan");
+    scan.subtitle = tr("installed/scan_sub");
     rows.push_back(scan);
 
     int updates = 0;
     for (int i = 0; i < g_inst_count; i++) updates += g_inst[i].status == 2;
     Row check;
-    check.title = "Controlla aggiornamenti";
-    check.subtitle = updates ? std::to_string(updates) + " aggiornament" + (updates == 1 ? "o" : "i") +
-                                   " disponibil" + (updates == 1 ? "e" : "i")
-                             : "Confronta le versioni tracciate con l'ultima release";
+    check.title = tr("installed/check");
+    check.subtitle = updates == 1 ? tr("installed/updates_one")
+                     : updates    ? tr("installed/updates_many", updates)
+                                  : tr("installed/check_sub");
     check.tone = Tone::WARN;
     if (updates) check.detail = std::to_string(updates);
     rows.push_back(check);
@@ -745,17 +812,16 @@ void InstalledTab::refresh() {
         r.subtitle = std::string(".") + it->ext + "   " + it->tag + "   " + it->path;
         r.media = it->repo;
         switch (it->status) {
-            case 2: r.detail = "aggiorna a " + std::string(it->latest); r.tone = Tone::WARN; break;
-            case 1: r.detail = "aggiornato"; r.tone = Tone::OK; break;
-            case -1: r.detail = "errore"; r.tone = Tone::ERR; break;
-            default: break;
+            case 2: r.detail = tr("installed/update_to", it->latest); r.tone = Tone::WARN; break;
+            case 1: r.detail = tr("installed/up_to_date"); r.tone = Tone::OK; break;
+            case -1: r.detail = tr("installed/error"); r.tone = Tone::ERR; break;
+            default: r.detail = tr("installed/unchecked"); r.tone = Tone::DIM; break;
         }
         rows.push_back(r);
     }
     if (!checking)
-        setStatus(g_inst_count ? std::to_string(g_inst_count) + " tracciati" + lastCheckText()
-                               : "Niente di tracciato: scarica qualcosa o scansiona la SD.");
-    // la riga del download che compare o sparisce sposta le voci: il focus resta sulla stessa
+        setStatus(g_inst_count ? tr("installed/tracked", g_inst_count) + lastCheckText() : tr("installed/nothing"));
+    // the download row appearing or disappearing shifts the entries: focus stays on the same one
     int focused = focusedRow(), keep = -1;
     if (focused >= 0 && focused < (int)this->rows.size()) {
         const Row& was = this->rows[focused];

@@ -1,6 +1,6 @@
-// Scansione della SD: per ogni .nro in sdmc:/switch legge nome, autore e versione dal NACP,
-// cerca il repository su GitHub e lo conferma trovando un .nro con lo stesso nome file
-// nelle release. I risultati restano in scan.json, così rientrando non si rifà tutto.
+// SD scan: for every .nro in sdmc:/switch reads name, author and version from the NACP,
+// looks up the repository on GitHub and confirms it by finding an .nro with the same file name
+// in its releases. Results are kept in scan.json, so coming back does not redo everything.
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -114,7 +114,7 @@ static void saveCache(const std::vector<Item>& items) {
     }
 }
 
-/* ------------------------------------------------------------------ lettura SD */
+/* ------------------------------------------------------------------ reading the SD */
 
 static void readInfo(Item& it) {
     nro_info info;
@@ -149,9 +149,9 @@ static void listNro(const std::string& dir, int depth, std::vector<Item>& out) {
     closedir(d);
 }
 
-/* ------------------------------------------------------------------ abbinamento */
+/* ------------------------------------------------------------------ matching */
 
-// tag della release che corrisponde alla versione, altrimenti la versione stessa
+// tag of the release matching the version, otherwise the version itself
 static std::string tagFor(const std::vector<gh::Release>& rels, const std::string& version) {
     for (auto& r : rels)
         if (!version.empty() && version_eq(r.tag.c_str(), version.c_str())) return r.tag;
@@ -170,9 +170,9 @@ static bool hasFile(const std::vector<gh::Release>& rels, const std::string& fil
     return false;
 }
 
-// Abbina un elemento. Ritorna false se bisogna fermarsi (limite API o uscita).
+// Matches one item. Returns false if it must stop (API limit or exit).
 static bool match(Item& it) {
-    // la ricerca GitHub concede 10 richieste al minuto senza token, 30 con il token
+    // GitHub search allows 10 requests per minute without a token, 30 with one
     static std::chrono::steady_clock::time_point lastSearch;
     auto until = lastSearch + std::chrono::milliseconds(http_has_token() ? 2100 : 6500);
     while (std::chrono::steady_clock::now() < until && !jobs::stopping())
@@ -184,7 +184,7 @@ static bool match(Item& it) {
     dlog("match %s (%s)", it.path.c_str(), it.name.c_str());
     std::vector<gh::RepoHit> hits;
     gh::Status st = gh::searchRaw(it.name, hits, 10);
-    dlog("match search http %ld, %d risultati", st.http, (int)hits.size());
+    dlog("match search http %ld, %d results", st.http, (int)hits.size());
     if (!st.ok) {
         it.state = 4;
         it.note = st.error;
@@ -206,18 +206,18 @@ static bool match(Item& it) {
         std::string rname = norm(h.fullName.substr(h.fullName.find('/') + 1));
         int s = 0;
         std::string why;
-        if (!nAuthor.empty() && norm(owner) == nAuthor) { s += 3; why = "autore coincide"; }
-        if (rname == nName || rname == nStem) { s += 2; why += why.empty() ? "nome coincide" : ", nome coincide"; }
+        if (!nAuthor.empty() && norm(owner) == nAuthor) { s += 3; why = tr("scan/author_match"); }
+        if (rname == nName || rname == nStem) { s += 2; why += (why.empty() ? "" : ", ") + tr("scan/name_match"); }
         else if (!rname.empty() && (nName.find(rname) != std::string::npos || rname.find(nName) != std::string::npos)) {
             s += 1;
-            why += why.empty() ? "nome simile" : ", nome simile";
+            why += (why.empty() ? "" : ", ") + tr("scan/name_similar");
         }
-        if (why.empty()) why = std::to_string(h.stars) + " stelle";
+        if (why.empty()) why = tr("common/stars", h.stars);
         scored.push_back({s, {h.fullName, why}});
     }
     std::stable_sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score > b.score; });
 
-    // conferma: un .nro con lo stesso nome nelle release (al massimo 3 candidati)
+    // confirmation: an .nro with the same name in the releases (at most 3 candidates)
     int checked = 0;
     for (auto& sc : scored) {
         if (sc.score <= 0 || checked >= 3) break;
@@ -244,14 +244,14 @@ static bool match(Item& it) {
     return true;
 }
 
-/* ------------------------------------------------------------------ scelta della release */
+/* ------------------------------------------------------------------ release picker */
 
 ReleasePickerView::ReleasePickerView(const std::string& repo, const std::string& path,
                                      std::function<void(const std::string&)> onPick)
     : repo(repo), file(path.substr(path.rfind('/') + 1)), onPick(onPick) {
     getAppletFrameItem()->title = repo;
     onSelect = [this](int i) { pick(i); };
-    setLoading("Carico le release...");
+    setLoading(tr("repo/loading_releases"));
     struct R {
         gh::Status st;
         std::vector<gh::Release> rels;
@@ -272,9 +272,8 @@ ReleasePickerView::ReleasePickerView(const std::string& repo, const std::string&
         },
         [this](R& r) {
             version = r.version;
-            setStatus("Installato: " + (r.name.empty() ? file : r.name + "  (" + file + ")") + "   versione " +
-                      (version.empty() ? "sconosciuta" : version) +
-                      "\nScegli la release che corrisponde a quella installata.");
+            setStatus(tr("scan/installed_as", r.name.empty() ? file : r.name + "  (" + file + ")",
+                         version.empty() ? tr("scan/unknown_version") : version));
             show(r.st, r.rels);
         });
 }
@@ -286,7 +285,7 @@ void ReleasePickerView::show(const gh::Status& st, const std::vector<gh::Release
     }
     releases = rels;
     if (releases.empty()) {
-        setEmpty("Questo repository non ha release.");
+        setEmpty(tr("scan/no_releases"));
         return;
     }
     std::vector<Row> rows;
@@ -296,10 +295,10 @@ void ReleasePickerView::show(const gh::Status& st, const std::vector<gh::Release
         std::string nros;
         for (auto& a : rel.assets)
             if (gh::fileExt(a.name) == gh::fileExt(file)) nros += (nros.empty() ? "" : ", ") + a.name;
-        row.subtitle = rel.date + "   " + (nros.empty() ? "nessun ." + gh::fileExt(file) : nros);
+        row.subtitle = rel.date + "   " + (nros.empty() ? tr("scan/no_ext", gh::fileExt(file)) : nros);
         bool same = !version.empty() && version_eq(rel.tag.c_str(), version.c_str());
-        if (same) { row.detail = "= versione installata"; row.tone = Tone::OK; }
-        else if (releaseHasFile(rel, file)) { row.detail = "stesso file"; row.tone = Tone::WARN; }
+        if (same) { row.detail = tr("scan/same_version"); row.tone = Tone::OK; }
+        else if (releaseHasFile(rel, file)) { row.detail = tr("scan/same_file"); row.tone = Tone::WARN; }
         rows.push_back(row);
     }
     setRows(rows);
@@ -308,23 +307,21 @@ void ReleasePickerView::show(const gh::Status& st, const std::vector<gh::Release
 void ReleasePickerView::pick(int i) {
     std::string tag = releases[i].tag;
     Alive a = alive;
-    std::string text = "Abbinare " + file + "\na " + repo + ", release " + tag + "?";
+    std::string text = tr("scan/match_confirm", file, repo, tag);
     if (!version.empty() && !version_eq(tag.c_str(), version.c_str()))
-        text += "\n\nAttenzione: la versione installata è " + version + ", questa release è " + tag +
-                ".\nSe abbini la release sbagliata il controllo aggiornamenti darà risultati sbagliati.";
-    showConfirm(text, "Abbina", [this, a, tag]() {
+        text += tr("scan/match_warn", version, tag);
+    showConfirm(text, tr("scan/match"), [this, a, tag]() {
         if (*a && onPick) onPick(tag);
     });
 }
 
-// Elenco dei candidati per un .nro non confermato
+// List of candidates for an unconfirmed .nro
 class ChoiceView : public ListPage {
   public:
     ChoiceView(const Item& item, std::function<void(const std::string&, const std::string&)> onMatch)
         : item(item), onMatch(onMatch) {
         getAppletFrameItem()->title = item.name;
-        setStatus(item.path + (item.author.empty() ? "" : "   di " + item.author) +
-                  "\nApri un candidato per vederne le release, oppure scrivi il repository a mano.");
+        setStatus(item.path + (item.author.empty() ? "" : tr("scan/by_author", item.author)) + tr("scan/choice_hint"));
         std::vector<Row> rows;
         for (auto& c : item.candidates) {
             Row r;
@@ -333,7 +330,7 @@ class ChoiceView : public ListPage {
             rows.push_back(r);
         }
         Row manual;
-        manual.title = "Scrivi owner/repo a mano";
+        manual.title = tr("scan/manual");
         rows.push_back(manual);
         setRows(rows);
         onSelect = [this](int i) {
@@ -346,7 +343,7 @@ class ChoiceView : public ListPage {
                 if (!*a) return;
                 std::string repo;
                 if (!gh::normalizeRepo(in, repo)) {
-                    showMessage("Formato non valido: usa owner/repo.");
+                    showMessage(tr("scan/bad_format"));
                     return;
                 }
                 open(repo);
@@ -360,7 +357,7 @@ class ChoiceView : public ListPage {
         this->present(new ReleasePickerView(repo, item.path, [this, a, repo](const std::string& tag) {
             if (!*a) return;
             onMatch(repo, tag);
-            // chiudo la lista delle release e poi questa
+            // close the release list and then this one
             brls::AppletFrame* frame = this->getAppletFrame();
             if (!frame) return;
             frame->popContentView([frame]() { frame->popContentView(); });
@@ -374,14 +371,14 @@ class ChoiceView : public ListPage {
 /* ------------------------------------------------------------------ ScanView */
 
 ScanView::ScanView() : items(std::make_shared<std::vector<Item>>()) {
-    getAppletFrameItem()->title = "Scansione SD";
+    getAppletFrameItem()->title = tr("scan/title");
     onSelect = [this](int i) {
         if (i >= (int)items->size()) return;
         Item& it = (*items)[i];
         if (it.state == 1 || it.state == 6) this->present(new RepoView(it.repo));
         else if (it.state == 2 || it.state == 3) choose(i);
     };
-    registerAction("Riscansiona", brls::BUTTON_X, [this](brls::View*) {
+    registerAction(tr("scan/rescan"), brls::BUTTON_X, [this](brls::View*) {
         if (!running) start(true);
         return true;
     });
@@ -393,7 +390,7 @@ void ScanView::save() { saveCache(*items); }
 void ScanView::start(bool full) {
     running = true;
     setStatus("");
-    setLoading("Leggo gli .nro in sdmc:/switch...");
+    setLoading(tr("scan/reading"));
     auto list = items;
     Alive a = alive;
     runAsync<std::vector<Item>>(
@@ -403,34 +400,34 @@ void ScanView::start(bool full) {
             return out;
         },
         [this, list, a, full](std::vector<Item>& found) {
-            // unisco con il tracking e con i risultati delle visite precedenti
+            // merge with tracking and with the results of previous visits
             std::map<std::string, Item> cache = full ? std::map<std::string, Item>() : loadCache();
             std::vector<size_t> pending;
             for (size_t i = 0; i < found.size(); i++) {
                 Item& it = found[i];
-                installed_t* tr = nullptr;
-                for (int j = 0; j < g_inst_count && !tr; j++)
-                    if (it.path == g_inst[j].path) tr = &g_inst[j];
-                if (tr) {
+                installed_t* tracked = nullptr;
+                for (int j = 0; j < g_inst_count && !tracked; j++)
+                    if (it.path == g_inst[j].path) tracked = &g_inst[j];
+                if (tracked) {
                     it.state = 6;
-                    it.repo = tr->repo;
-                    it.tag = tr->tag;
+                    it.repo = tracked->repo;
+                    it.tag = tracked->tag;
                     continue;
                 }
                 auto c = cache.find(it.path);
-                // in cache e file invariato: tengo il risultato (scelte in sospeso o non trovati)
+                // cached and file unchanged: keep the result (pending choices or not found)
                 if (c != cache.end() && c->second.size == it.size && (c->second.state == 2 || c->second.state == 3)) {
                     it.state = c->second.state;
                     it.candidates = c->second.candidates;
                     continue;
                 }
-                it.state = 0;  // nuovo, cambiato, o tolto dal tracking: lo riabbino
+                it.state = 0;  // new, changed, or removed from tracking: match it again
                 pending.push_back(i);
             }
             *list = found;
             if (list->empty()) {
                 running = false;
-                setEmpty("Nessun .nro in sdmc:/switch.");
+                setEmpty(tr("scan/none"));
                 return;
             }
             save();
@@ -484,32 +481,28 @@ void ScanView::refresh() {
     for (auto& it : *items) {
         Row r;
         r.title = it.name + (it.version.empty() ? "" : "  " + it.version);
-        r.subtitle = it.path + (it.author.empty() ? "" : "   di " + it.author);
+        r.subtitle = it.path + (it.author.empty() ? "" : tr("scan/by_author", it.author));
         switch (it.state) {
-            case 0: r.detail = "in attesa"; r.tone = Tone::DIM; break;
+            case 0: r.detail = tr("scan/pending"); r.tone = Tone::DIM; break;
             case 1:
             case 6: r.detail = it.repo; r.tone = Tone::OK; break;
             case 2:
-                r.detail = it.candidates.size() == 1 ? "da confermare: " + it.candidates[0].repo
-                                                     : "scegli tra " + std::to_string(it.candidates.size());
+                r.detail = it.candidates.size() == 1 ? tr("scan/to_confirm", it.candidates[0].repo)
+                                                     : tr("scan/choose_among", it.candidates.size());
                 r.tone = Tone::WARN;
                 todo++;
                 break;
-            case 3: r.detail = "non trovato"; r.tone = Tone::DIM; todo++; break;
-            case 4: r.detail = "errore"; r.tone = Tone::ERR; break;
-            case 5: r.detail = "saltato (limite API)"; r.tone = Tone::DIM; break;
+            case 3: r.detail = tr("scan/not_found"); r.tone = Tone::DIM; todo++; break;
+            case 4: r.detail = tr("scan/error"); r.tone = Tone::ERR; break;
+            case 5: r.detail = tr("scan/skipped"); r.tone = Tone::DIM; break;
         }
         done += it.state != 0;
         rows.push_back(r);
     }
     if (running)
-        setStatus("Abbinamento " + std::to_string(done) + "/" + std::to_string(items->size()) +
-                  (http_has_token() ? std::string("") : std::string(" (senza token la ricerca GitHub ammette 10 richieste al minuto: ci vuole un po')")));
+        setStatus(tr("scan/matching", done, items->size()) + (http_has_token() ? std::string() : tr("scan/no_token")));
     else
-        setStatus(todo ? std::to_string(todo) +
-                             " da sistemare: A su un elemento giallo o grigio per scegliere il repository.   "
-                             "X: riscansiona tutto"
-                       : "X: riscansiona tutto");
+        setStatus(todo ? tr("scan/todo", todo) : tr("scan/rescan_all"));
     setRows(rows);
 }
 

@@ -4,9 +4,11 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 
 #include "http.h"
 #include "json.h"
+#include "ui.hpp"
 
 namespace gh {
 
@@ -15,17 +17,18 @@ static const char* API = "https://api.github.com";
 static Status fetch(const std::string& url, json** out) {
     Status st;
     membuf m;
-    st.http = http_get(url.c_str(), &m);
+    char err[HTTP_ERR_SIZE];  // per call: fetch also runs on several threads at once
+    st.http = http_get_err(url.c_str(), &m, err);
     *out = nullptr;
     if (st.http == 200) {
         *out = json_parse(m.data);
-        if (!*out) { st.ok = false; st.error = "Risposta di GitHub non valida."; }
+        if (!*out) { st.ok = false; st.error = tr("gh/bad_response"); }
     } else {
         st.ok = false;
-        if (st.http < 0) st.error = std::string("Errore di rete: ") + http_error();
-        else if (st.http == 404) st.error = "Repository o release non trovati (404).";
-        else if (st.rateLimited()) st.error = "Limite di richieste API GitHub raggiunto. Riprova più tardi.";
-        else st.error = "GitHub ha risposto HTTP " + std::to_string(st.http) + ".";
+        if (st.http < 0) st.error = tr("gh/network_error", err);
+        else if (st.http == 404) st.error = tr("gh/not_found");
+        else if (st.rateLimited()) st.error = tr("gh/rate_limited");
+        else st.error = tr("gh/http_error", st.http);
     }
     free(m.data);
     return st;
@@ -104,26 +107,35 @@ Status searchRaw(const std::string& query, std::vector<RepoHit>& out, int perPag
     return st;
 }
 
-// ultima release di ogni risultato; si ferma al limite API (st resta ok: risultati parziali)
+// latest release of every result, 4 at a time; stops at the API limit
+// (st stays ok: partial results). progress is called from the worker threads.
 static void fillLatest(std::vector<RepoHit>& out, Status& st,
                        const std::function<void(int, int, const std::string&)>& progress) {
-    for (size_t i = 0; i < out.size(); i++) {
-        if (progress) progress((int)i + 1, (int)out.size(), out[i].fullName);
+    std::mutex mtx;
+    int done = 0;
+    jobs::parallel(out.size(), [&](size_t i) {
         Release rel;
         bool none = false;
         Status rs = latestRelease(out[i].fullName, rel, none);
+        std::lock_guard<std::mutex> lock(mtx);
         if (rs.ok && !none) {
             out[i].relTag = rel.tag;
             out[i].relDate = rel.date;
             out[i].relState = 1;
             for (auto& a : rel.assets) out[i].relWanted += isWanted(a.name);
-        }
-        else if (rs.ok) out[i].relState = 2;
-        else {
+        } else if (rs.ok) {
+            out[i].relState = 2;
+        } else {
             out[i].relState = -1;
-            if (rs.rateLimited()) { st.http = rs.http; st.error = rs.error; break; }
         }
-    }
+        if (progress) progress(++done, (int)out.size(), out[i].fullName);
+        if (!rs.ok && rs.rateLimited()) {
+            st.http = rs.http;
+            st.error = rs.error;
+            return false;
+        }
+        return true;
+    });
 }
 
 Status popular(std::vector<RepoHit>& out, const std::function<void(int, int, const std::string&)>& progress,
@@ -151,30 +163,49 @@ Status popular(std::vector<RepoHit>& out, const std::function<void(int, int, con
     }
     std::stable_sort(out.begin(), out.end(), [](const RepoHit& a, const RepoHit& b) { return a.stars > b.stars; });
     st.ok = true;
-    // Ultima release in ordine di stelle: tengo solo gli homebrew eseguibili (un .nro o
-    // un .nsp nell'ultima release; via librerie, pacchetti zip, tool per PC, ...) e
-    // passo ognuno a onHit appena verificato. Ci si ferma a 40 o al limite API.
+    // Latest release in star order, 4 at a time: keep only runnable homebrew
+    // (an .nro or .nsp in the latest release; drop libraries, zip bundles, PC tools, ...).
+    // Results go to onHit in star order, as soon as a candidate and all the ones
+    // before it are checked. Stops at 40 or at the API limit.
     std::vector<RepoHit> cand;
     cand.swap(out);
-    for (size_t i = 0; i < cand.size() && out.size() < 40; i++) {
-        if (progress) progress((int)i + 1, (int)cand.size(), cand[i].fullName);
+    std::vector<int> state(cand.size(), 0);  // 0 pending, 1 kept, 2 dropped
+    size_t emit = 0;                         // first candidate not yet passed to onHit
+    int done = 0;
+    std::mutex mtx;
+    jobs::parallel(cand.size(), [&](size_t i) {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            if (out.size() >= 40) return false;
+        }
         Release rel;
         bool none = false;
         Status rs = latestRelease(cand[i].fullName, rel, none);
-        if (!rs.ok) {
-            if (rs.rateLimited()) { st.http = rs.http; st.error = rs.error; break; }
-            continue;
+        std::lock_guard<std::mutex> lock(mtx);
+        if (progress) progress(++done, (int)cand.size(), cand[i].fullName);
+        if (!rs.ok && rs.rateLimited()) {
+            st.http = rs.http;
+            st.error = rs.error;
+            return false;
         }
-        if (none) continue;
-        RepoHit h = cand[i];
-        h.relTag = rel.tag;
-        h.relDate = rel.date;
-        h.relState = 1;
-        for (auto& a : rel.assets) h.relWanted += isWanted(a.name);
-        if (h.relWanted == 0) continue;
-        out.push_back(h);
-        if (onHit) onHit(h);
-    }
+        state[i] = 2;
+        if (rs.ok && !none) {
+            RepoHit& h = cand[i];
+            h.relTag = rel.tag;
+            h.relDate = rel.date;
+            h.relState = 1;
+            for (auto& a : rel.assets) h.relWanted += isWanted(a.name);
+            if (h.relWanted > 0) state[i] = 1;
+        }
+        while (emit < cand.size() && state[emit] != 0 && out.size() < 40) {
+            if (state[emit] == 1) {
+                out.push_back(cand[emit]);
+                if (onHit) onHit(cand[emit]);
+            }
+            emit++;
+        }
+        return out.size() < 40;
+    });
     return st;
 }
 
@@ -191,9 +222,9 @@ Status search(const std::string& query, std::vector<RepoHit>& out, int& totalCou
     if (!st.ok) return st;
 
     fillLatest(out, st, progress);
-    // solo homebrew eseguibili, come nei popolari: un .nro o un .nsp nell'ultima release
+    // runnable homebrew only, as in Popular: an .nro or .nsp in the latest release
     out.erase(std::remove_if(out.begin(), out.end(), [](const RepoHit& h) { return h.relWanted == 0; }), out.end());
-    // più recente prima; senza data in fondo; a parità resta l'ordine di GitHub
+    // newest first; undated last; ties keep GitHub's order
     std::stable_sort(out.begin(), out.end(), [](const RepoHit& a, const RepoHit& b) { return a.relDate > b.relDate; });
     return st;
 }
@@ -235,8 +266,8 @@ std::string humanSize(double bytes) {
 std::string destDir(const std::string& repo, const std::string& assetName) {
     std::string ext = fileExt(assetName);
     if (ext == "nro") return "sdmc:/switch/" + repo.substr(repo.find('/') + 1);
-    if (ext == "nsp") return "sdmc:/ghbrowser/nsp";
-    return "sdmc:/ghbrowser/downloads";
+    if (ext == "nsp") return "sdmc:/ghbrews/nsp";
+    return "sdmc:/ghbrews/downloads";
 }
 
 }  // namespace gh

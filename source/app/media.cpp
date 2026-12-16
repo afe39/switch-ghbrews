@@ -19,7 +19,7 @@
 #include "nro.h"
 #include "readme.hpp"
 
-// decodifica immagini: stb_image è già compilato dentro nanovg (borealis)
+// image decoding: stb_image is already compiled into nanovg (borealis)
 extern "C" {
 unsigned char* stbi_load_from_memory(const unsigned char* buffer, int len, int* x, int* y, int* comp, int req_comp);
 int stbi_info_from_memory(const unsigned char* buffer, int len, int* x, int* y, int* comp);
@@ -32,7 +32,7 @@ namespace {
 
 const char* DIR = GHB_DATA_DIR "/media";
 const size_t PIXELS = (size_t)ICON_SIZE * ICON_SIZE * 4;
-const int MAX_TEXTURES = 800;  // il renderer ne regge 4096: margine per il resto dell'interfaccia
+const int MAX_TEXTURES = 800;  // the renderer handles 4096: leaves room for the rest of the UI
 
 struct RepoData {
     int tex = 0;
@@ -42,25 +42,25 @@ struct RepoData {
 
 struct Task {
     bool nro = false;
-    std::string key;   // repo minuscolo, oppure percorso|tag per gli .nro
-    std::string repo;  // per i repo
-    std::string path;  // per gli .nro
+    std::string key;   // lowercase repo, or path|tag for .nro files
+    std::string repo;  // for repos
+    std::string path;  // for .nro files
 };
 
 struct Result {
     Task task;
-    std::vector<unsigned char> rgba;  // ICON_SIZE x ICON_SIZE, vuoto se nessuna immagine
+    std::vector<unsigned char> rgba;  // ICON_SIZE x ICON_SIZE, empty if no image
     std::string desc, summary;
 };
 
-// solo thread della UI
+// UI thread only
 std::map<std::string, RepoData> g_repos;
-std::map<std::string, int> g_nroTex;  // 0 = .nro senza icona leggibile
+std::map<std::string, int> g_nroTex;  // 0 = .nro without a readable icon
 std::map<std::string, bool> g_nroAsked;
 std::vector<std::pair<Alive, std::function<void()>>> g_listeners;
 int g_textures = 0;
 
-// condivisi col thread di lavoro
+// shared with the worker thread
 std::mutex g_mtx;
 std::deque<Task> g_pending;
 bool g_pumping = false;
@@ -106,12 +106,12 @@ bool writeFile(const std::string& path, const void* data, size_t n) {
     return ok;
 }
 
-// immagine compressa (PNG/JPEG/GIF/BMP) -> quadrato RGBA; vuoto se non è un'immagine adatta
+// compressed image (PNG/JPEG/GIF/BMP) -> RGBA square; empty if not a suitable image
 std::vector<unsigned char> decodeIcon(const unsigned char* data, size_t n, bool allowWide) {
     int w = 0, h = 0, comp = 0;
     if (!data || n == 0 || n > 0x7fffffff || !stbi_info_from_memory(data, (int)n, &w, &h, &comp)) return {};
     if (w < 16 || h < 16 || (long long)w * h > 4096LL * 4096LL) return {};
-    // strisce molto larghe o alte (separatori, banner) in una casella quadrata non si leggono
+    // very wide or tall strips (separators, banners) are unreadable in a square box
     if (!allowWide && (w > h * 4 || h > w * 4)) return {};
     unsigned char* px = stbi_load_from_memory(data, (int)n, &w, &h, &comp, 4);
     if (!px) return {};
@@ -120,7 +120,7 @@ std::vector<unsigned char> decodeIcon(const unsigned char* data, size_t n, bool 
     return out;
 }
 
-/* ------------------------------------------------------------------ sul thread di lavoro */
+/* ------------------------------------------------------------------ on the worker thread */
 
 void loadNro(Result& r) {
     size_t n = 0;
@@ -129,7 +129,7 @@ void loadNro(Result& r) {
     free(buf);
 }
 
-// API GitHub in JSON; status HTTP (-1 errore di rete)
+// GitHub API as JSON; HTTP status (-1 network error)
 long apiJson(const std::string& url, json** out) {
     membuf m;
     long st = http_get(url.c_str(), &m);
@@ -149,7 +149,7 @@ bool tryImage(const std::string& url, std::vector<unsigned char>& rgba) {
 void loadRepo(Result& r) {
     std::string base = cacheName(r.task.key);
 
-    // già in cache?
+    // already cached?
     std::string txt;
     if (readFile(base + ".json", txt)) {
         json* root = json_parse(txt.c_str());
@@ -162,7 +162,7 @@ void loadRepo(Result& r) {
     }
 
     const std::string& repo = r.task.repo;
-    bool complete = true;  // false se la rete o il limite API hanno impedito di finire: niente cache
+    bool complete = true;  // false if the network or the API limit prevented finishing: no cache
 
     json* info = nullptr;
     long st = apiJson("https://api.github.com/repos/" + repo, &info);
@@ -188,7 +188,7 @@ void loadRepo(Result& r) {
     if (r.rgba.empty() && !jobs::stopping()) {
         std::string owner = repo.substr(0, repo.find('/'));
         if (!tryImage("https://github.com/" + owner + ".png?size=" + std::to_string(ICON_SIZE), r.rgba))
-            complete = false;  // l'avatar c'è sempre: se manca è un problema di rete
+            complete = false;  // the avatar always exists: if it is missing it is a network problem
     }
 
     if (!complete || jobs::stopping()) return;
@@ -207,7 +207,7 @@ void loadRepo(Result& r) {
     }
 }
 
-/* ------------------------------------------------------------------ sul thread della UI */
+/* ------------------------------------------------------------------ on the UI thread */
 
 int makeTexture(const std::vector<unsigned char>& rgba) {
     if (rgba.size() != PIXELS || g_textures >= MAX_TEXTURES) return 0;
@@ -217,7 +217,7 @@ int makeTexture(const std::vector<unsigned char>& rgba) {
 }
 
 void notify() {
-    auto list = g_listeners;  // una callback può registrarne altre
+    auto list = g_listeners;  // a callback may register more
     for (auto& l : list)
         if (*l.first) l.second();
     g_listeners.erase(std::remove_if(g_listeners.begin(), g_listeners.end(),
@@ -252,7 +252,7 @@ void enqueue(Task t, bool urgent) {
     }
 }
 
-// un elemento per job; poi si rimette in coda dietro agli altri lavori
+// one item per job; then it queues itself again behind the other work
 void pump() {
     Task t;
     {
@@ -292,7 +292,7 @@ RepoData& repoData(const std::string& repo, bool urgent) {
 }  // namespace
 
 int repoIcon(const std::string& repo) {
-    // 1. l'icona dell'.nro installato, se c'è
+    // 1. the icon of the installed .nro, if any
     if (installed_t* it = inst_find(repo.c_str(), "nro")) {
         std::string key = std::string(it->path) + "|" + it->tag;
         auto f = g_nroTex.find(key);
@@ -305,11 +305,11 @@ int repoIcon(const std::string& repo) {
                 t.path = it->path;
                 enqueue(t, false);
             }
-            return 0;  // si decide quando l'icona dell'.nro è stata letta
+            return 0;  // decided once the .nro icon has been read
         }
         if (f->second > 0) return f->second;
     }
-    // 2-3. immagine del README o avatar dell'owner
+    // 2-3. README image or owner's avatar
     return repoData(repo, false).tex;
 }
 

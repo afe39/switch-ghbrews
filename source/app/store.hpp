@@ -1,6 +1,6 @@
 #pragma once
-// Stato condiviso dell'app (tracking degli installati) e operazioni che lo modificano.
-// Tutte le funzioni qui vanno chiamate dal thread della UI.
+// Shared app state (tracking of installed items) and the operations that change it.
+// All functions here must be called from the UI thread.
 
 #include <functional>
 #include <string>
@@ -14,43 +14,46 @@ namespace store {
 
 void init();
 
-// notifica le view interessate che il tracking è cambiato
+// notifies the interested views that tracking changed
 void changed();
 void listen(Alive alive, std::function<void()> cb);
 
-// chiede conferma e scarica l'asset, poi aggiorna il tracking
+// asks for confirmation and downloads the asset, then updates tracking
 void download(const std::string& repo, const std::string& tag, const gh::Asset& asset);
 
-// download in background (in coda, uno alla volta)
+// background downloads (queued, one at a time)
 struct DownloadInfo {
-    std::string name, repo, text;  // quello in corso; text = avanzamento
-    int queued = 0;                // altri in coda
+    std::string name, repo, text;  // the running one; text = progress
+    int queued = 0;                // others queued
 };
-bool downloadStatus(DownloadInfo& out);                       // false se nessun download
-void listenDownloads(Alive alive, std::function<void()> cb);  // avanzamento, sul thread UI
-void showDownload();                                          // riapre il dialog di quello in corso
+bool downloadStatus(DownloadInfo& out);                       // false if no download
+void listenDownloads(Alive alive, std::function<void()> cb);  // progress, on the UI thread
+void showDownload();                                          // reopens the dialog of the running one
 int downloadsPending();
-void stopDownloads();  // uscita: interrompe e attende il thread dei download
+void stopDownloads();  // exit: stops and joins the download thread
 
-// se sulla SD c'è già un .nro del repo non tracciato, lo aggiunge al tracking
+// if the SD already has an untracked .nro of the repo, adds it to tracking
 void adoptExisting(Alive alive, const std::string& repo, const std::vector<gh::Release>& releases);
 
-// controlla gli aggiornamenti di tutti i tracciati; progress(i, n, repo) sul thread UI
+// checks updates for all tracked items; progress(i, n, repo) on the UI thread
 void checkUpdates(Alive alive, std::function<void(int, int, const std::string&)> progress,
                   std::function<void(const std::string& error)> done);
 
-// aggiorna una voce: se la nuova release ha un solo file con la stessa estensione lo scarica,
-// altrimenti chiama chooseFrom con la release per far scegliere l'utente
+// updates an entry: if the new release has a single file with the same extension it downloads it,
+// otherwise it calls chooseFrom with the release to let the user choose
 void updateEntry(Alive alive, int index, std::function<void(const std::string&, const gh::Release&)> chooseFrom);
 
-// aggiunge al tracking un .nro trovato sulla SD (chiamata sul thread UI)
+// adds an .nro found on the SD to tracking (called on the UI thread)
 void track(const std::string& repo, const std::string& tag, const std::string& file, const std::string& path,
            const std::string& ext);
 
-// cambia la release registrata per una voce (repo, ext), lasciando il resto com'è
+// changes the recorded release of an entry (repo, ext), leaving the rest as is
 void retag(const std::string& repo, const std::string& ext, const std::string& tag);
 
-// helper filesystem (thread qualsiasi)
+// path of GHBrews' own .nro (argv[0]), empty if unknown
+extern std::string selfPath;
+
+// filesystem helpers (any thread)
 void mkdirs(const std::string& path);
 bool fileExists(const std::string& path);
 std::string safeFilename(const std::string& name);

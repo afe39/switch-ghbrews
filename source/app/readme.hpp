@@ -1,5 +1,5 @@
 #pragma once
-// Funzioni pure per README e immagini (senza rete né UI, provabili anche sul Mac).
+// Pure functions for READMEs and images (no network or UI, testable on a desktop too).
 
 #include <string>
 #include <vector>
@@ -8,15 +8,15 @@ namespace readme {
 
 std::string base64Decode(const std::string& in);
 
-// Immagini del README in ordine di apparizione, con URL assoluti, senza badge e SVG.
-// rawBase: cartella del README su raw.githubusercontent.com, con la "/" finale.
+// README images in order of appearance, with absolute URLs, without badges and SVGs.
+// rawBase: folder of the README on raw.githubusercontent.com, with the trailing "/".
 std::vector<std::string> images(const std::string& md, const std::string& rawBase, const std::string& repo,
                                 size_t maxCount);
 
-// Primi paragrafi di testo del README, senza markdown/HTML, al massimo maxChars caratteri.
+// First text paragraphs of the README, without markdown/HTML, at most maxChars characters.
 std::string summary(const std::string& md, size_t maxChars);
 
-// Ridimensiona un'immagine RGBA dentro un quadrato size x size, centrata, bordi trasparenti.
+// Resizes an RGBA image into a size x size square, centered, with transparent borders.
 std::vector<unsigned char> fitSquare(const unsigned char* src, int w, int h, int size);
 
 }  // namespace readme

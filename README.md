@@ -1,93 +1,106 @@
 <p align="center">
-  <img src="icon.svg" width="128" alt="GH Browser">
+  <img src="icon.svg" width="128" alt="GHBrews">
 </p>
 
-<h1 align="center">GH Browser</h1>
+<h1 align="center">GHBrews</h1>
 
 <p align="center">
-  Cerca, scarica e tieni aggiornati gli homebrew per Nintendo Switch direttamente da GitHub, dalla console.
+  Find, download and keep Nintendo Switch homebrew up to date straight from GitHub, on the console.
 </p>
 
 ---
 
-GH Browser è un'app homebrew per Switch che usa l'API di GitHub per trovare i repository degli homebrew, sfogliarne le release e scaricarne i file `.nro` e `.nsp` sulla SD. Poi tiene traccia di ciò che hai installato e ti avvisa quando esce una versione nuova.
+GHBrews is a Switch homebrew app that uses the GitHub API to find homebrew repositories, browse their releases and download their `.nro` and `.nsp` files to the SD card. It then keeps track of what you installed and tells you when a new version is out.
 
-## Funzionalità
+## Features
 
-- **Popolari**: gli homebrew più stellati, presi dai repository con i topic `nintendo-switch-homebrew` e `switch-homebrew`, con l'ultima release di ognuno.
-- **Cerca**: ricerca per nome con la tastiera di sistema. I risultati sono ordinati dalla release più recente.
-- **Release e file**: per ogni repository mostra l'elenco delle release (prerelease comprese) e i file di ciascuna: di default solo `.nro` e `.nsp`, con `Y` si vedono tutti.
-- **Download in background**: i download vanno in coda e si scaricano uno alla volta mentre continui a navigare.
-- **Installati**: l'elenco di ciò che hai scaricato, con il controllo degli aggiornamenti e l'aggiornamento con un tasto. Se la nuova release ha più file candidati, l'app ti fa scegliere.
-- **Scansione della SD**: abbina ai repository GitHub gli `.nro` che hai già sulla SD, leggendo nome, autore e versione dal NACP, così li tiene aggiornati anche se non li hai scaricati con l'app.
-- **Avvio diretto**: avvia un `.nro` installato senza tornare all'hbmenu.
-- **Anteprime**: per ogni repository mostra l'icona dell'`.nro` (oppure la prima immagine del README, o in mancanza l'avatar dell'autore) e un riassunto del README. Tutto resta in cache sulla SD.
+- **Popular**: the most starred homebrew, taken from repositories with the `nintendo-switch-homebrew` and `switch-homebrew` topics, with the latest release of each. They show up one at a time as they are checked; the last list is saved and refreshed with `X`. The ones you already have are marked, with a notice when a new version is available.
+- **Search**: search by name with the system keyboard, with results sorted by most recent release. Typing `owner/repo` or a github.com link opens that repository directly.
+- **Runnable homebrew only**: both Popular and Search keep only repositories with at least one `.nro` or `.nsp` in their latest release.
+- **Releases and files**: for every repository it lists the releases (prereleases included) and the files of each one: by default only `.nro` and `.nsp`, press `Y` to see them all.
+- **Background downloads**: downloads are queued and fetched one at a time while you keep browsing. Hide the progress dialog with `B` or *Hide*; in Installed a row shows the running download and `A` reopens it (also to cancel it).
+- **Installed**: the list of what you downloaded, with update checks and one-button updates. Results appear as they come in and are kept between sessions. If the new release has several candidate files, the app lets you choose.
+- **From the repository page**: if the repository is installed, `R` marks the selected release as the installed one, `ZR` launches the `.nro` and `-` deletes the file.
+- **SD scan**: matches the `.nro` files already on your SD card with their GitHub repositories, reading name, author and version from the NACP, so they stay up to date even if you did not download them with the app.
+- **Direct launch**: launches an installed `.nro` without going back to hbmenu.
+- **Previews**: for every repository it shows the `.nro` icon (or the first image of the README, or else the author's avatar) and a summary of the README. Everything is cached on the SD card.
+- **Languages**: English, and Italian when the console is set to Italian.
 
-### Scorciatoie negli Installati
+### Shortcuts in Installed
 
-| Tasto | Azione |
-|-------|--------|
-| `X`   | controlla gli aggiornamenti |
-| `Y`   | menu delle azioni |
-| `R`   | cambia la release registrata |
-| `ZR`  | avvia l'`.nro` |
-| `-`   | rimuove dal tracciamento |
+`R`, `ZR` and `-` also work on the page of an installed repository.
 
-## Dove salva i file
+| Button | Action |
+|--------|--------|
+| `X`    | check for updates |
+| `Y`    | actions menu |
+| `R`    | change the recorded release |
+| `ZR`   | launch the `.nro` |
+| `-`    | delete the file from the SD (and the entry from the list) |
 
-| Cosa | Percorso |
-|------|----------|
-| `.nro` | `sdmc:/switch/<nome-repo>/` |
-| `.nsp` | `sdmc:/ghbrowser/nsp/` |
-| altri file | `sdmc:/ghbrowser/downloads/` |
-| dati dell'app (installati, cache, log) | `sdmc:/config/ghbrowser/` |
+## Where files go
 
-I dati dell'app stanno fuori da `/switch` apposta, così l'hbmenu non li elenca. Se trova la vecchia cartella `sdmc:/switch/ghbrowser`, l'app la sposta in automatico.
+| What | Path |
+|------|------|
+| `.nro` | `sdmc:/switch/<repo-name>/` |
+| `.nsp` | `sdmc:/ghbrews/nsp/` |
+| other files | `sdmc:/ghbrews/downloads/` |
+| app data (installed list, cache, log, `crash.txt`) | `sdmc:/config/ghbrews/` |
 
-## Installazione
+App data lives outside `/switch` on purpose, so hbmenu does not list it. If the app finds the data folder of older versions (`sdmc:/config/ghbrowser` or `sdmc:/switch/ghbrowser`), it moves it automatically.
 
-Copia `ghbrowser.nro` in `sdmc:/switch/` e avvialo dall'hbmenu. Per usare **Avvia** bisogna lanciare l'app dall'hbmenu: con altri loader l'opzione non compare.
+## Installation
 
-## Compilazione
+Copy `ghbrews.nro` to `sdmc:/switch/` and launch it from hbmenu. **Launch** is only available when the app is started from hbmenu: with other loaders the option does not show up.
 
-Serve [devkitPro](https://devkitpro.org/wiki/Getting_Started) con i pacchetti per Switch (`switch-dev`, `switch-curl` e le dipendenze di borealis, deko3d compreso).
+It is better to open hbmenu in application mode (hold `R` while starting a game) rather than from the album: if the app crashes you go back to Home, while in applet mode a crash may require rebooting the console. On a crash the app tries to write registers and backtrace to `sdmc:/config/ghbrews/crash.txt`.
+
+## Building
+
+You need [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the Switch packages (`switch-dev`, `switch-curl` and the borealis dependencies, deko3d included).
 
 ```sh
-git clone --recursive <url-del-repo>
-cd switch-ghbrowser
-aarch64-none-elf-cmake -B build -DPLATFORM_SWITCH=ON -DUSE_DEKO3D=ON
-make -C build ghbrowser.nro
+git clone --recursive https://github.com/afe39/switch-ghbrews.git
+cd switch-ghbrews
+/opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake -B build -DPLATFORM_SWITCH=ON -DUSE_DEKO3D=ON
+make -C build ghbrews.nro
 ```
 
-Se hai già clonato il repository senza `--recursive`, scarica la libreria con `git submodule update --init`.
+`aarch64-none-elf-cmake` is usually not in the `PATH`, hence the full path. Sources are collected with a glob: after adding a `.cpp` file, run cmake again.
 
-La GUI si appoggia a [borealis](https://github.com/xfangfang/borealis), nella versione di xfangfang, che è incluso come submodule in `library/borealis`. Per ora l'app si compila solo per Switch.
+If you already cloned the repository without `--recursive`, fetch the library with `git submodule update --init`.
 
-### Token GitHub (facoltativo)
+The GUI is built on [borealis](https://github.com/xfangfang/borealis), xfangfang's fork, included as a submodule in `library/borealis`. For now the app only builds for Switch.
 
-Senza autenticazione l'API di GitHub permette poche richieste all'ora, e con la ricerca e il controllo degli aggiornamenti il limite arriva presto. Per alzarlo puoi compilare l'app con un [personal access token](https://github.com/settings/tokens), anche senza alcun permesso. Hai due modi per farlo:
+### Translations
 
-- la variabile d'ambiente `GHB_TOKEN`;
-- un file `github_token.txt` nella root del progetto, con il token sulla prima riga (il file è già in `.gitignore`).
+UI texts live in `resources/i18n/<locale>/app.json`. `en-US` is the default and the fallback for missing strings; `it` is used when the console language is Italian. To add a language, copy `en-US/app.json` into a folder named after the borealis locale (for example `fr`, `de`, `es`) and translate the values, keeping the `{}` placeholders.
 
-Il token viene letto quando lanci `cmake`, quindi se lo cambi devi rilanciarlo. Il messaggio `Token GitHub: incluso` nell'output di cmake conferma che il token è stato preso.
+### GitHub token (optional)
 
-> ⚠️ Il token finisce dentro il binario. Non distribuire un `.nro` compilato con il tuo token personale.
+Without authentication the GitHub API allows only a few requests per hour, and searches and update checks hit the limit quickly. To raise it you can build the app with a [personal access token](https://github.com/settings/tokens), even one without any permission. There are two ways:
 
-## Versione console
+- the `GHB_TOKEN` environment variable;
+- a `github_token.txt` file in the project root, with the token on the first line (the file is already in `.gitignore`).
 
-La cartella `console/` contiene una versione precedente dell'app, più essenziale, con interfaccia testuale (libnx + console). Si compila con il Makefile standard di devkitPro:
+The token is read when you run `cmake`, so run it again after changing it. The `GitHub token: included` message in the cmake output confirms the token was picked up.
+
+> ⚠️ The token ends up inside the binary. Do not distribute an `.nro` built with your personal token.
+
+## Console version
+
+The `console/` folder holds an earlier, more minimal version of the app with a text interface (libnx + console). It builds with the standard devkitPro Makefile:
 
 ```sh
 make -C console
 ```
 
-## Struttura del progetto
+## Project layout
 
 ```
-source/core/   C: HTTP (libcurl), JSON, lettura NRO/NACP, tracciamento degli installati, log
-source/app/    C++: API GitHub, interfaccia borealis, download, scansione della SD, anteprime
-resources/     XML delle viste, traduzioni, immagini, shader deko3d
-console/       versione testuale
+source/core/   C: HTTP (libcurl), JSON, NRO/NACP reading, installed tracking, log
+source/app/    C++: GitHub API, borealis UI, downloads, SD scan, previews
+resources/     view XML, translations, images, deko3d shaders
+console/       text version
 library/       borealis (submodule)
 ```

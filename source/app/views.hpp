@@ -7,7 +7,7 @@
 #include "github.hpp"
 #include "ui.hpp"
 
-// Release di un repository
+// Releases of a repository
 class RepoView : public ListPage {
   public:
     explicit RepoView(const std::string& repo);
@@ -17,14 +17,15 @@ class RepoView : public ListPage {
     void refresh();
     void updateHeader();
     void retagFocused();
+    void deleteInstalled();
     std::string repo;
     std::vector<gh::Release> releases;
 };
 
-// File di una release
+// Files of a release
 class AssetsView : public ListPage {
   public:
-    // preferName: file installato; quello corrispondente va in cima ed evidenziato
+    // preferName: installed file; the matching one goes on top, highlighted
     AssetsView(const std::string& repo, const gh::Release& release, const std::string& preferName = "");
 
   private:
@@ -33,11 +34,11 @@ class AssetsView : public ListPage {
     gh::Release release;
     std::string preferName;
     bool showAll = false;
-    std::vector<int> visible;  // indici in release.assets
+    std::vector<int> visible;  // indices into release.assets
 };
 
-// Release di un repository per scegliere quella che corrisponde a un file installato.
-// Legge la versione dal NACP (per gli .nro) ed evidenzia la release corrispondente.
+// Releases of a repository, to pick the one matching an installed file.
+// Reads the version from the NACP (for .nro files) and highlights the matching release.
 class ReleasePickerView : public ListPage {
   public:
     ReleasePickerView(const std::string& repo, const std::string& path, std::function<void(const std::string&)> onPick);
@@ -51,7 +52,7 @@ class ReleasePickerView : public ListPage {
     std::vector<gh::Release> releases;
 };
 
-// Tab "Popolari": homebrew Switch più stellati su GitHub
+// "Popular" tab: most starred Switch homebrew on GitHub
 class PopularTab : public ListPage {
   public:
     PopularTab();
@@ -63,7 +64,7 @@ class PopularTab : public ListPage {
     void load();
 };
 
-// Tab "Cerca"
+// "Search" tab
 class SearchTab : public ListPage {
   public:
     SearchTab();
@@ -76,7 +77,7 @@ class SearchTab : public ListPage {
     void refresh();
 };
 
-// Tab "Installati"
+// "Installed" tab
 class InstalledTab : public ListPage {
   public:
     InstalledTab();
@@ -90,16 +91,16 @@ class InstalledTab : public ListPage {
     void runAction(int action, int index);  // index in g_inst
     static bool canLaunch();
     static std::string lastCheckText();
-    int entryAt(int row) const;  // indice in g_inst, -1 se la riga è un'azione
-    bool downloadRow(Row& out) const;  // riga del download in corso, false se nessuno
+    int entryAt(int row) const;  // index into g_inst, -1 if the row is an action
+    bool downloadRow(Row& out) const;  // row of the running download, false if none
     void updateDownloadRow();
     bool checking = false;
     bool hasDownloadRow = false;
-    int actionRows = 2;  // righe prima delle voci: scansione, aggiornamenti, [download]
+    int actionRows = 2;  // rows before the entries: scan, updates, [download]
 };
 
-// Scansione della SD per abbinare gli .nro presenti ai repository GitHub.
-// I risultati restano in sdmc:/config/ghbrowser/scan.json tra una visita e l'altra.
+// SD scan to match the .nro files on the card with GitHub repositories.
+// Results are kept in sdmc:/config/ghbrews/scan.json between visits.
 class ScanView : public ListPage {
   public:
     ScanView();
@@ -110,7 +111,7 @@ class ScanView : public ListPage {
     struct Item {
         std::string path, file, name, author, version;
         long long size = 0;
-        int state = 0;  // 0 in attesa, 1 abbinato, 2 da scegliere, 3 non trovato, 4 errore, 5 saltato, 6 tracciato
+        int state = 0;  // 0 pending, 1 matched, 2 to choose, 3 not found, 4 error, 5 skipped, 6 tracked
         std::string repo, tag, note;
         std::vector<Candidate> candidates;
     };

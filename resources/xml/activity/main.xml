@@ -1,20 +1,20 @@
 <brls:AppletFrame
     footerHidden="false">
     <brls:TabFrame
-        title="GH Browser"
+        title="GHBrews"
         icon="@res/img/icon_96.png">
 
-        <brls:Tab label="Popolari">
+        <brls:Tab label="@i18n/app/tabs/popular">
             <PopularTab />
         </brls:Tab>
 
-        <brls:Tab label="Cerca">
+        <brls:Tab label="@i18n/app/tabs/search">
             <SearchTab />
         </brls:Tab>
 
         <brls:Separator />
 
-        <brls:Tab label="Installati">
+        <brls:Tab label="@i18n/app/tabs/installed">
             <InstalledTab />
         </brls:Tab>
 

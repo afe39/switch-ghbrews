@@ -6,10 +6,10 @@
 #include <string.h>
 #include <strings.h>
 
-/* Layout NRO: a 0x10 c'è l'header "NRO0", con la dimensione totale a 0x18.
-   Subito dopo (a offset = dimensione) c'è l'header asset "ASET":
+/* NRO layout: the "NRO0" header is at 0x10, with the total size at 0x18.
+   Right after it (at offset = size) comes the "ASET" asset header:
    0x00 magic, 0x04 version, 0x08 icon{off,size}, 0x18 nacp{off,size}, 0x28 romfs{off,size}
-   (offset relativi all'header asset). Nel NACP la display version è a 0x3060, 0x10 byte. */
+   (offsets relative to the asset header). In the NACP the display version is at 0x3060, 0x10 bytes. */
 
 #define NACP_DISPLAY_VERSION 0x3060
 #define NACP_SIZE            0x4000
@@ -17,7 +17,7 @@
 static uint32_t rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint64_t rd64(const unsigned char *p) { return rd32(p) | (uint64_t)rd32(p + 4) << 32; }
 
-/* posiziona f all'inizio del NACP; false se non c'è */
+/* seeks f to the start of the NACP; false if there is none */
 static bool seek_nacp(FILE *f) {
     unsigned char hdr[0x10], aset[0x38];
     if (fseek(f, 0x10, SEEK_SET) || fread(hdr, 1, sizeof hdr, f) != sizeof hdr || memcmp(hdr, "NRO0", 4))

@@ -7,23 +7,23 @@ typedef enum { JSON_NULL, JSON_BOOL, JSON_NUMBER, JSON_STRING, JSON_ARRAY, JSON_
 
 typedef struct json {
     json_type type;
-    char *key;            /* chiave se è membro di un oggetto */
-    char *str;            /* valore se JSON_STRING */
-    double num;           /* valore se JSON_NUMBER / JSON_BOOL */
-    struct json *child;   /* primo elemento se array/oggetto */
-    struct json *next;    /* fratello successivo */
+    char *key;            /* key, if it is an object member */
+    char *str;            /* value, if JSON_STRING */
+    double num;           /* value, if JSON_NUMBER / JSON_BOOL */
+    struct json *child;   /* first element, if array/object */
+    struct json *next;    /* next sibling */
 } json;
 
 json *json_parse(const char *text);
 void json_free(json *j);
 
 json *json_get(const json *obj, const char *key);
-const char *json_str(const json *obj, const char *key); /* "" se assente */
+const char *json_str(const json *obj, const char *key); /* "" if missing */
 double json_num(const json *obj, const char *key);
 int json_bool(const json *obj, const char *key);
 int json_count(const json *arr);
 
-/* scrive s come stringa JSON quotata ed escapata */
+/* writes s as a quoted, escaped JSON string */
 #include <stdio.h>
 void json_write_str(FILE *f, const char *s);
 

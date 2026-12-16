@@ -37,8 +37,8 @@ include $(DEVKITPRO)/libnx/switch_rules
 #   of a homebrew executable (.nro). This is intended to be used for sysmodules.
 #   NACP building is skipped as well.
 #---------------------------------------------------------------------------------
-TARGET		:=	ghbrowser_console
-APP_TITLE	:=	GH Browser
+TARGET		:=	ghbrews_console
+APP_TITLE	:=	GHBrews
 APP_AUTHOR	:=	andrea
 APP_VERSION	:=	0.1.0
 ICON		:=	../icon.jpg
@@ -65,7 +65,7 @@ LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*
 
 LIBS	:= `$(PREFIX)pkg-config --libs libcurl` -lnx
 
-# token GitHub compilato nell'app (prima riga di ../github_token.txt, se c'è)
+# GitHub token compiled into the app (first line of ../github_token.txt, if present)
 GHB_TOKEN := $(shell head -n1 $(TOPDIR)/../github_token.txt 2>/dev/null | tr -d ' \r\n')
 ifneq ($(strip $(GHB_TOKEN)),)
 CFLAGS	+=	-DGHB_TOKEN=\"$(GHB_TOKEN)\"

@@ -25,6 +25,7 @@ using namespace brls::literals;
 namespace store {
 
 static std::vector<std::pair<Alive, std::function<void()>>> listeners;
+std::string selfPath;
 
 void init() {
     inst_load();
@@ -34,7 +35,7 @@ void changed() {
     auto copy = listeners;
     listeners.clear();
     for (auto& l : copy) {
-        if (!*l.first) continue;  // view distrutta: la tolgo
+        if (!*l.first) continue;  // view destroyed: drop it
         listeners.push_back(l);
         l.second();
     }
@@ -62,10 +63,16 @@ std::string safeFilename(const std::string& name) {
     return s;
 }
 
+static void checkOne(const std::string& repo);
+
 void track(const std::string& repo, const std::string& tag, const std::string& file, const std::string& path,
            const std::string& ext) {
+    bool fresh = !inst_find(repo.c_str(), ext.c_str());
     inst_record(repo.c_str(), tag.c_str(), file.c_str(), path.c_str(), ext.c_str());
     changed();
+    // new entry (SD scan, .nro found when opening the repo): without a check it has
+    // no status; run one right away, for this repository only
+    if (fresh) checkOne(repo);
 }
 
 void retag(const std::string& repo, const std::string& ext, const std::string& tag) {
@@ -78,18 +85,18 @@ void retag(const std::string& repo, const std::string& ext, const std::string& t
 
 /* ------------------------------------------------------------------ download */
 
-// Download in background: un thread loro (il thread dei lavori resta libero per ricerche,
-// icone, controllo aggiornamenti) e una coda, uno alla volta. Lo stato della coda vive
-// sul thread UI; il thread dei download tocca solo i campi atomici di Dl.
+// Background downloads: their own thread (the job thread stays free for searches,
+// icons, update checks) and a queue, one at a time. The queue state lives on the
+// UI thread; the download thread only touches the atomic fields of Dl.
 
 struct Dl {
     std::string repo, tag, name, url, dir, path, ext;
     std::atomic<bool> cancel{false}, started{false};
     std::atomic<long long> now{0}, total{0}, startMs{0};
-    std::chrono::steady_clock::time_point lastTick;  // solo thread download
-    int result = 0;                                  // scritti dal thread download prima del sync
+    std::chrono::steady_clock::time_point lastTick;  // download thread only
+    int result = 0;                                  // written by the download thread before the sync
     std::string error;
-    class ProgressDialog* dialog = nullptr;  // solo thread UI
+    class ProgressDialog* dialog = nullptr;  // UI thread only
     Alive dialogAlive;
 };
 
@@ -103,7 +110,7 @@ class ProgressDialog : public brls::Dialog {
     Alive alive = makeAlive();
 };
 
-static std::deque<std::shared_ptr<Dl>> g_dls;  // thread UI: il primo è quello in corso
+static std::deque<std::shared_ptr<Dl>> g_dls;  // UI thread: the first one is running
 static std::vector<std::pair<Alive, std::function<void()>>> dlListeners;
 
 static std::mutex dlMtx;
@@ -117,7 +124,7 @@ static long long msNow() {
         .count();
 }
 
-// avanzamento (thread UI): solo le view che mostrano il download, niente refresh generale
+// progress (UI thread): only the views showing the download, no general refresh
 static void dlNotify() {
     auto copy = dlListeners;
     dlListeners.clear();
@@ -134,9 +141,9 @@ static float dlPercent(const Dl& d) {
 }
 
 static std::string dlText(const Dl& d) {
-    if (!d.started) return "In attesa...";
+    if (!d.started) return tr("store/waiting");
     long long now = d.now, total = d.total;
-    if (now == 0) return "Connessione...";
+    if (now == 0) return tr("store/connecting");
     double secs = (msNow() - d.startMs) / 1000.0;
     double speed = secs > 0 ? now / secs : 0;
     std::string text = gh::humanSize((double)now) + " / " + (total > 0 ? gh::humanSize((double)total) : "?") +
@@ -163,27 +170,27 @@ static void finishDl(std::shared_ptr<Dl> d) {
 
     auto report = [d]() {
         if (d->result == 1) {
-            brls::Application::notify("Download annullato: " + d->name);
+            brls::Application::notify(tr("store/dl_cancelled", d->name));
         } else if (d->result < 0) {
-            showMessage("Download fallito:\n" + d->name + "\n\n" + d->error);
+            showMessage(tr("store/dl_failed", d->name, d->error));
         } else {
-            // aggiornamento: tolgo il file della versione precedente se aveva un altro nome
+            // update: remove the previous version's file if it had another name
             if (installed_t* old = inst_find(d->repo.c_str(), d->ext.c_str())) {
                 std::string oldPath = old->path, oldTag = old->tag;
                 if (!oldPath.empty() && oldTag != d->tag && oldPath != d->path && fileExists(oldPath))
                     remove(oldPath.c_str());
             }
             inst_record(d->repo.c_str(), d->tag.c_str(), d->name.c_str(), d->path.c_str(), d->ext.c_str());
-            brls::Application::notify(d->name + " scaricato");
+            brls::Application::notify(tr("store/dl_done", d->name));
         }
-        changed();  // la riga del download sparisce, il tracking è aggiornato
+        changed();  // the download row goes away, tracking is updated
     };
     if (d->dialog && *d->dialogAlive) d->dialog->close(report);
     else report();
 }
 
 static void dlLoop() {
-    dlog("thread download partito");
+    dlog("download thread started");
     for (;;) {
         std::shared_ptr<Dl> d;
         {
@@ -201,12 +208,12 @@ static void dlLoop() {
             d->started = true;
             brls::sync([]() { dlNotify(); });
             d->result = http_download(d->url.c_str(), d->path.c_str(), onProgress, d.get());
-            if (d->result < 0) d->error = http_error();
+            if (d->result < 0) d->error = http_download_error();
         }
         if (dlStop) break;
         brls::sync([d]() { finishDl(d); });
     }
-    dlog("thread download fermato");
+    dlog("download thread stopped");
 }
 
 static void dlPost(std::shared_ptr<Dl> d) {
@@ -242,10 +249,10 @@ static void openDialog(std::shared_ptr<Dl> d) {
     box->addView(info);
 
     auto* dialog = new ProgressDialog(box, info, bar);
-    dialog->setCancelable(true);  // B = nascondi: il download continua
+    dialog->setCancelable(true);  // B = hide: the download goes on
     d->dialog = dialog;
     d->dialogAlive = dialog->alive;
-    dialog->addButton("Nascondi", []() {});
+    dialog->addButton(tr("store/hide"), []() {});
     dialog->addButton("hints/cancel"_i18n, [d]() { d->cancel = true; });
     dlListeners.push_back({dialog->alive, [d, dialog]() {
                                dialog->info->setText(dlText(*d));
@@ -268,7 +275,7 @@ static void enqueue(const std::string& repo, const std::string& tag, const gh::A
     g_dls.push_back(d);
     dlPost(d);
     if (g_dls.size() == 1) openDialog(d);
-    else brls::Application::notify("In coda: " + asset.name);
+    else brls::Application::notify(tr("store/queued", asset.name));
     changed();
 }
 
@@ -312,14 +319,13 @@ void download(const std::string& repo, const std::string& tag, const gh::Asset& 
         oldPath = old->path;
         oldTag = old->tag;
     }
-    std::string text = asset.name + "  (" + gh::humanSize(asset.size) + ")\nrelease " + tag + " di " + repo +
-                       "\n\nVerrà salvato in:\n" + path;
-    if (!oldTag.empty()) text += "\n\nSostituisce la versione tracciata " + oldTag;
-    if (!g_dls.empty()) text += "\n\nVa in coda dopo " + std::to_string(g_dls.size()) + " download.";
-    showConfirm(text, "Scarica", [=]() { enqueue(repo, tag, asset, dir, path, ext); });
+    std::string text = tr("store/confirm_dl", asset.name, gh::humanSize(asset.size), tag, repo, path);
+    if (!oldTag.empty()) text += tr("store/confirm_replaces", oldTag);
+    if (!g_dls.empty()) text += tr("store/confirm_queue", g_dls.size());
+    showConfirm(text, tr("store/download"), [=]() { enqueue(repo, tag, asset, dir, path, ext); });
 }
 
-/* ------------------------------------------------------------------ nro già presenti */
+/* ------------------------------------------------------------------ nro already on the SD */
 
 static bool isReleaseNro(const std::string& fname, const std::vector<gh::Release>& rels) {
     if (gh::fileExt(fname) != "nro") return false;
@@ -379,27 +385,25 @@ void adoptExisting(Alive alive, const std::string& repo, const std::vector<gh::R
             if (!a.found || inst_find(repo.c_str(), "nro")) return;
             std::string tag = !a.tag.empty() ? a.tag : !a.version.empty() ? a.version : "?";
             track(repo, tag, a.fname, a.path, "nro");
-            std::string msg = "Trovato " + a.path + "\n";
+            std::string msg = tr("store/adopt_found", a.path);
             if (!a.tag.empty())
-                msg += "versione " + a.version + ", corrisponde alla release " + a.tag + ".";
+                msg += tr("store/adopt_match", a.version, a.tag);
             else if (!a.version.empty())
-                msg += "versione " + a.version +
-                       ", che non corrisponde a nessun tag delle release: il controllo aggiornamenti lo segnalerà "
-                       "da aggiornare.";
+                msg += tr("store/adopt_nomatch", a.version);
             else
-                msg += "senza versione nel NACP: tracciato come versione sconosciuta.";
-            showMessage(msg + "\n\nAggiunto al tracking.");
+                msg += tr("store/adopt_nover");
+            showMessage(msg + tr("store/adopt_added"));
         });
 }
 
-/* ------------------------------------------------------------------ aggiornamenti */
+/* ------------------------------------------------------------------ updates */
 
 struct CheckResult {
     std::string error;
 };
 
-// Esito di un repo, sul thread UI: aggiorna subito le voci così la lista si riempie
-// man mano invece che tutta alla fine. ok=false: controllo fallito.
+// Result for one repo, on the UI thread: updates the entries right away so the list fills
+// in progressively instead of all at the end. ok=false: check failed.
 static void applyCheck(const std::string& repo, bool ok, const std::string& tag, const char* now) {
     for (int i = 0; i < g_inst_count; i++) {
         installed_t* it = &g_inst[i];
@@ -415,6 +419,37 @@ static void applyCheck(const std::string& repo, bool ok, const std::string& tag,
     changed();
 }
 
+static std::string nowStamp() {
+    char now[20] = "";
+    time_t t = time(nullptr);
+    if (struct tm* lt = localtime(&t)) strftime(now, sizeof now, "%Y-%m-%d %H:%M", lt);
+    return now;
+}
+
+static void checkOne(const std::string& repo) {
+    struct R {
+        bool ok = false;
+        std::string tag;
+    };
+    static Alive forever = makeAlive();
+    runAsync<R>(
+        forever,
+        [repo]() {
+            R r;
+            gh::Release rel;
+            bool none = false;
+            gh::Status st = gh::latestRelease(repo, rel, none);
+            dlog("check %s (new) -> http %ld", repo.c_str(), st.http);
+            r.ok = st.ok && !none;
+            if (r.ok) r.tag = rel.tag;
+            return r;
+        },
+        [repo](R& r) {
+            applyCheck(repo, r.ok, r.tag, nowStamp().c_str());
+            inst_save();
+        });
+}
+
 void checkUpdates(Alive alive, std::function<void(int, int, const std::string&)> progress,
                   std::function<void(const std::string&)> done) {
     std::vector<std::string> repos;
@@ -428,35 +463,36 @@ void checkUpdates(Alive alive, std::function<void(int, int, const std::string&)>
         alive,
         [alive, repos, progress]() {
             CheckResult res;
-            for (size_t i = 0; i < repos.size() && *alive && !jobs::stopping(); i++) {
-                int n = (int)repos.size(), idx = (int)i + 1;
+            std::mutex mtx;
+            int count = 0, n = (int)repos.size();
+            // 4 repositories at a time; each result goes into the list right away
+            jobs::parallel(repos.size(), [&](size_t i) {
+                if (!*alive) return false;
                 std::string repo = repos[i];
-                brls::sync([alive, progress, idx, n, repo]() {
-                    if (*alive) progress(idx, n, repo);
-                });
-                dlog("check %s", repo.c_str());
                 gh::Release rel;
                 bool none = false;
                 gh::Status st = gh::latestRelease(repo, rel, none);
                 dlog("check %s -> http %ld", repo.c_str(), st.http);
                 bool ok = st.ok && !none;
                 std::string tag = ok ? rel.tag : std::string();
-                char now[20] = "";
-                time_t t = time(nullptr);
-                if (struct tm* lt = localtime(&t)) strftime(now, sizeof now, "%Y-%m-%d %H:%M", lt);
-                std::string nowStr = now;
-                brls::sync([alive, repo, ok, tag, nowStr]() {
-                    if (*alive) applyCheck(repo, ok, tag, nowStr.c_str());
+                std::lock_guard<std::mutex> lock(mtx);
+                std::string now = nowStamp();  // localtime is not reentrant: under the lock
+                int idx = ++count;
+                brls::sync([alive, progress, idx, n, repo, ok, tag, now]() {
+                    if (!*alive) return;
+                    progress(idx, n, repo);
+                    applyCheck(repo, ok, tag, now.c_str());
                 });
                 if (!ok && st.rateLimited()) {
                     res.error = st.error;
-                    break;
+                    return false;
                 }
-            }
+                return true;
+            });
             return res;
         },
         [done](CheckResult& res) {
-            inst_save();  // l'esito resta per le prossime sessioni
+            inst_save();  // the result is kept for the next sessions
             done(res.error);
         });
 }
@@ -486,7 +522,7 @@ void updateEntry(Alive alive, int index, std::function<void(const std::string&, 
                 if (gh::fileExt(a.name) == ext) match.push_back(a);
             if (match.size() == 1) download(repo, f.rel.tag, match[0]);
             else if (match.size() > 1) chooseFrom(repo, f.rel);
-            else showMessage("La release " + f.rel.tag + " non contiene file ." + ext + ".");
+            else showMessage(tr("store/no_ext_file", f.rel.tag, ext));
         });
 }
 

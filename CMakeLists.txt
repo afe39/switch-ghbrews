@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.10)
 
-# GH Browser: GUI borealis per Nintendo Switch.
-# Build:  aarch64-none-elf-cmake -B build -DPLATFORM_SWITCH=ON -DUSE_DEKO3D=ON && make -C build ghbrowser.nro
+# GHBrews: borealis GUI for Nintendo Switch.
+# Build:  aarch64-none-elf-cmake -B build -DPLATFORM_SWITCH=ON -DUSE_DEKO3D=ON && make -C build ghbrews.nro
 
 set(BOREALIS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/library/borealis)
 set(BOREALIS_LIBRARY ${BOREALIS_DIR}/library)
@@ -15,17 +15,17 @@ cmake_dependent_option(USE_SYSTEM_TWEENY "" OFF "NOT USE_SHARED_LIB" ON)
 
 include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 
-project(ghbrowser C CXX)
-set(APP_TITLE "GH Browser")
+project(ghbrews C CXX)
+set(APP_TITLE "GHBrews")
 set(PROJECT_AUTHOR "andrea")
 set(VERSION_MAJOR "0")
-set(VERSION_MINOR "2")
+set(VERSION_MINOR "3")
 set(VERSION_ALTER "0")
 set(PROJECT_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources)
 set(PROJECT_ICON ${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg)
 
 if (NOT PLATFORM_SWITCH)
-    message(FATAL_ERROR "Per ora si compila solo per Switch: -DPLATFORM_SWITCH=ON")
+    message(FATAL_ERROR "For now it only builds for Switch: -DPLATFORM_SWITCH=ON")
 endif ()
 
 add_subdirectory(${BOREALIS_LIBRARY} borealis)
@@ -48,8 +48,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_compile_options(${PROJECT_NAME} PRIVATE -ffunction-sections -fdata-sections)
 target_link_libraries(${PROJECT_NAME} PRIVATE borealis ${CURL_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT})
 
-# token GitHub compilato nell'app: da $GHB_TOKEN o dalla prima riga di github_token.txt
-# (letto quando si lancia cmake: dopo averlo cambiato va rilanciato)
+# GitHub token compiled into the app: from $GHB_TOKEN or the first line of github_token.txt
+# (read when cmake runs: run it again after changing it)
 set(GHB_TOKEN "$ENV{GHB_TOKEN}")
 if (NOT GHB_TOKEN AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/github_token.txt)
     file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/github_token.txt GHB_TOKEN LIMIT_COUNT 1)
@@ -57,12 +57,12 @@ if (NOT GHB_TOKEN AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/github_token.txt)
 endif ()
 if (GHB_TOKEN)
     target_compile_definitions(${PROJECT_NAME} PRIVATE GHB_TOKEN="${GHB_TOKEN}")
-    message(STATUS "Token GitHub: incluso")
+    message(STATUS "GitHub token: included")
 else ()
-    message(STATUS "Token GitHub: assente (limiti API senza login)")
+    message(STATUS "GitHub token: missing (API limits without login)")
 endif ()
 
-# shader deko3d nella romfs
+# deko3d shaders in the romfs
 if (USE_DEKO3D)
     gen_dksh("${PROJECT_RESOURCES}/shaders")
 endif ()

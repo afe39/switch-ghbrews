@@ -2,10 +2,12 @@
 #include "dlog.h"
 #include "media.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace jobs {
 static std::mutex mtx;
@@ -21,9 +23,9 @@ void post(std::function<void()> job) {
     if (stoppingFlag) return;
     queue.push_back(std::move(job));
     if (!worker.joinable()) {
-        dlog("avvio thread jobs");
+        dlog("starting jobs thread");
         worker = std::thread([]() {
-            dlog("thread jobs partito");
+            dlog("jobs thread started");
             for (;;) {
                 std::function<void()> next;
                 {
@@ -37,16 +39,41 @@ void post(std::function<void()> job) {
                 try {
                     next();
                 } catch (const std::exception& e) {
-                    dlog("ECCEZIONE nel job: %s", e.what());
+                    dlog("EXCEPTION in job: %s", e.what());
                 } catch (...) {
-                    dlog("ECCEZIONE sconosciuta nel job");
+                    dlog("unknown EXCEPTION in job");
                 }
                 dlog("job end");
             }
-            dlog("thread jobs fermato");
+            dlog("jobs thread stopped");
         });
     }
     cv.notify_one();
+}
+
+void parallel(size_t n, const std::function<bool(size_t)>& fn, int width) {
+    std::atomic<size_t> next{0};
+    std::atomic<bool> stop{false};
+    auto work = [&]() {
+        for (;;) {
+            if (stop || stoppingFlag) return;
+            size_t i = next++;
+            if (i >= n) return;
+            bool go = true;
+            try {
+                go = fn(i);
+            } catch (const std::exception& e) {
+                dlog("EXCEPTION in parallel: %s", e.what());
+            } catch (...) {
+                dlog("unknown EXCEPTION in parallel");
+            }
+            if (!go) stop = true;
+        }
+    };
+    std::vector<std::thread> helpers;
+    for (int k = 1; k < width && (size_t)k < n; k++) helpers.emplace_back(work);
+    work();
+    for (auto& t : helpers) t.join();
 }
 
 bool onWorkerThread() { return worker.joinable() && std::this_thread::get_id() == worker.get_id(); }
@@ -66,10 +93,10 @@ using namespace brls::literals;
 
 ItemCell::ItemCell() {
     this->inflateFromXMLRes("xml/cells/item.xml");
-    icon->setFreeTexture(false);  // le texture delle icone sono condivise e restano vive
+    icon->setFreeTexture(false);  // icon textures are shared and stay alive
 }
 
-// texture condivisa (posseduta da media): 0 = casella vuota
+// shared texture (owned by media): 0 = empty box
 static void showIcon(brls::Image* img, int tex) {
     if (tex > 0) {
         if (img->getTexture() != tex) img->innerSetImage(tex);
@@ -81,9 +108,9 @@ static void showIcon(brls::Image* img, int tex) {
 static const float ROW_HEIGHT_SINGLE = 64;
 static const float ROW_HEIGHT_DOUBLE = 88;
 
-// Lista semplice: una cella per riga dentro uno ScrollingFrame, aggiornate sul posto.
-// (Il RecyclerFrame di borealis, che ricicla le celle, lasciava celle doppie sovrapposte
-// e toglieva quella selezionata durante lo scorrimento.)
+// Simple list: one cell per row inside a ScrollingFrame, updated in place.
+// (borealis' RecyclerFrame, which recycles cells, left duplicate overlapping cells
+// and removed the selected one while scrolling.)
 
 static void fillCell(ItemCell* cell, const Row& r) {
     auto theme = brls::Application::getTheme();
@@ -91,7 +118,7 @@ static void fillCell(ItemCell* cell, const Row& r) {
     cell->subtitle->setText(r.subtitle);
     cell->subtitle->setVisibility(r.subtitle.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
     cell->detail->setText(r.detail);
-    // una Label vuota per borealis occupa tutta la larghezza libera e schiaccia il titolo
+    // in borealis an empty Label takes all the free width and squeezes the title
     cell->detail->setVisibility(r.detail.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
     NVGcolor c = theme["brls/text"];
     switch (r.tone) {
@@ -122,7 +149,7 @@ ListPage::ListPage() {
     header->setMargins(16, 40, 0, 40);
     header->setVisibility(brls::Visibility::GONE);
     headerIcon = new brls::Image();
-    headerIcon->setFreeTexture(false);  // texture condivisa, la libera media
+    headerIcon->setFreeTexture(false);  // shared texture, media frees it
     headerIcon->setWidth(media::ICON_SIZE);
     headerIcon->setHeight(media::ICON_SIZE);
     headerIcon->setMarginRight(20);
@@ -180,16 +207,16 @@ void ListPage::onCellClick(size_t index) {
 
 void ListPage::setRows(std::vector<Row> newRows) {
     rows = std::move(newRows);
-    // sempre almeno una riga: eliminare la cella col focus senza un'altra a cui darlo
-    // lascerebbe borealis con un puntatore a una vista distrutta
+    // always at least one row: deleting the focused cell with no other one to move focus to
+    // would leave borealis with a pointer to a destroyed view
     if (rows.empty()) {
         Row r;
-        r.title = "Nessun elemento";
+        r.title = tr("ui/no_items");
         r.placeholder = true;
         rows.push_back(r);
     }
 
-    // celle mancanti
+    // missing cells
     while (cells.size() < rows.size()) {
         size_t index = cells.size();
         ItemCell* cell = ItemCell::create();
@@ -201,7 +228,7 @@ void ListPage::setRows(std::vector<Row> newRows) {
         cells.push_back(cell);
     }
 
-    // celle in più: se il focus è su una di queste lo si sposta prima di eliminarle
+    // extra cells: if one of them has focus, move it before deleting them
     if (cells.size() > rows.size()) {
         int focused = cellIndexOf(brls::Application::getCurrentFocus());
         if (focused >= (int)rows.size()) brls::Application::giveFocus(cells[rows.size() - 1]);
@@ -213,7 +240,7 @@ void ListPage::setRows(std::vector<Row> newRows) {
     }
 
     for (size_t i = 0; i < rows.size(); i++) {
-        cells[i]->setIndexPath(brls::IndexPath(0, (int)i));  // solo per la riga di separazione in cima
+        cells[i]->setIndexPath(brls::IndexPath(0, (int)i));  // only for the separator line on top
         fillCell(cells[i], rows[i]);
     }
 }

@@ -34,7 +34,7 @@ std::string base64Decode(const std::string& in) {
         else if (c >= '0' && c <= '9') d = c - '0' + 52;
         else if (c == '+') d = 62;
         else if (c == '/') d = 63;
-        else continue;  // a capo, '=', spazi
+        else continue;  // newlines, '=', spaces
         val = (val << 6) | (unsigned)d;
         bits += 6;
         if (bits >= 8) {
@@ -45,7 +45,7 @@ std::string base64Decode(const std::string& in) {
     return out;
 }
 
-/* ------------------------------------------------------------------ immagini */
+/* ------------------------------------------------------------------ images */
 
 static bool isNoise(const std::string& url) {
     static const char* bad[] = {"shields.io", "badge", "badgen", "travis-ci", "circleci", "appveyor", "codecov",
@@ -88,7 +88,7 @@ static std::string resolve(std::string url, const std::string& rawBase, const st
 std::vector<std::string> images(const std::string& md, const std::string& rawBase, const std::string& repo,
                                 size_t maxCount) {
     std::vector<std::pair<size_t, std::string>> found;
-    // markdown: ![alt](url "titolo")
+    // markdown: ![alt](url "title")
     for (size_t p = md.find("!["); p != std::string::npos; p = md.find("![", p + 2)) {
         size_t close = md.find("](", p + 2);
         size_t nl = md.find('\n', p);
@@ -133,12 +133,12 @@ std::vector<std::string> images(const std::string& md, const std::string& rawBas
     return out;
 }
 
-/* ------------------------------------------------------------------ riassunto */
+/* ------------------------------------------------------------------ summary */
 
-// testo leggibile da una riga di markdown/HTML
+// readable text from a markdown/HTML line
 static std::string cleanInline(const std::string& in) {
     std::string s;
-    // immagini via, link ridotti al testo
+    // drop images, reduce links to their text
     for (size_t i = 0; i < in.size();) {
         if (in.compare(i, 2, "![") == 0) {
             size_t close = in.find("](", i);
@@ -162,19 +162,19 @@ static std::string cleanInline(const std::string& in) {
         }
         s += in[i++];
     }
-    // enfasi e codice
+    // emphasis and code
     std::string t;
     for (size_t i = 0; i < s.size(); i++) {
         if (s.compare(i, 2, "**") == 0 || s.compare(i, 2, "__") == 0 || s.compare(i, 2, "~~") == 0) { i++; continue; }
         if (s[i] == '`' || s[i] == '*') continue;
         t += s[i];
     }
-    // entità più comuni
+    // most common entities
     static const std::pair<const char*, const char*> ents[] = {
         {"&amp;", "&"}, {"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&#39;", "'"}, {"&nbsp;", " "}};
     for (auto& e : ents)
         for (size_t p; (p = t.find(e.first)) != std::string::npos;) t.replace(p, std::string(e.first).size(), e.second);
-    // spazi multipli
+    // multiple spaces
     std::string o;
     for (char c : t) {
         if (std::isspace((unsigned char)c)) {
@@ -206,7 +206,7 @@ std::string summary(const std::string& md, size_t maxChars) {
 
     auto endPara = [&]() {
         std::string p = trim(para);
-        // le frasi troppo corte sono quasi sempre titoli, firme o didascalie
+        // very short sentences are almost always titles, signatures or captions
         if (p.size() >= 40) {
             paras.push_back(p);
             total += p.size();
@@ -235,7 +235,7 @@ std::string summary(const std::string& md, size_t maxChars) {
             continue;
         }
         if (allOf(line, '=') || allOf(line, '-') || allOf(line, '*') || allOf(line, '_')) {
-            // sottolineatura di un titolo: il paragrafo di una riga sopra era il titolo
+            // title underline: the one-line paragraph above was the title
             if (paraLines <= 1) { para.clear(); paraLines = 0; }
             endPara();
             continue;
@@ -260,7 +260,7 @@ std::string summary(const std::string& md, size_t maxChars) {
     return out;
 }
 
-/* ------------------------------------------------------------------ ridimensionamento */
+/* ------------------------------------------------------------------ resizing */
 
 std::vector<unsigned char> fitSquare(const unsigned char* src, int w, int h, int size) {
     std::vector<unsigned char> dst((size_t)size * size * 4, 0);
@@ -274,7 +274,7 @@ std::vector<unsigned char> fitSquare(const unsigned char* src, int w, int h, int
         for (int x = 0; x < dw; x++) {
             int sx0 = (int)((long long)x * w / dw), sx1 = std::max(sx0 + 1, (int)((long long)(x + 1) * w / dw));
             sx1 = std::min(sx1, w);
-            // media pesata sull'alfa, così i bordi trasparenti non scuriscono il colore
+            // alpha-weighted average, so transparent borders do not darken the color
             double r = 0, g = 0, b = 0, a = 0;
             int n = 0;
             for (int sy = sy0; sy < sy1; sy++)

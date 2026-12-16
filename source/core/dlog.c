@@ -13,13 +13,13 @@ void dlog_open(const char *path) {
     g_log = fopen(path, "w");
     if (!g_log) {
         int err = errno;
-        g_log = fopen("sdmc:/ghbrowser_log.txt", "w");
-        if (g_log) fprintf(g_log, "apertura di %s fallita: errno %d (%s)\n", path, err, strerror(err));
+        g_log = fopen("sdmc:/ghbrews_log.txt", "w");
+        if (g_log) fprintf(g_log, "failed to open %s: errno %d (%s)\n", path, err, strerror(err));
     }
     if (g_log) setvbuf(g_log, NULL, _IONBF, 0);
 }
 
-/* la riga viene composta intera e scritta in un colpo solo: più thread non si mescolano */
+/* the line is built whole and written in one go, so lines from different threads never interleave */
 void dlog(const char *fmt, ...) {
     char line[1024];
     if (!g_log) return;

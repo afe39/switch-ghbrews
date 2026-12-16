@@ -44,7 +44,7 @@ static char *parse_string(parser *s) {
     size_t cap = 32, len = 0;
     char *o = malloc(cap);
     if (!o) { s->err = 1; return NULL; }
-    s->p++; /* salta " */
+    s->p++; /* skip " */
     while (*s->p && *s->p != '"') {
         char buf[4];
         int n = 1;

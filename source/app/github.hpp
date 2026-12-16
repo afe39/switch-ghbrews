@@ -1,6 +1,6 @@
 #pragma once
-// Accesso all'API GitHub. Tutte le funzioni sono bloccanti: vanno chiamate
-// dal thread di lavoro (brls::async), mai dal thread della UI.
+// GitHub API access. All functions block: call them from the
+// worker thread (brls::async), never from the UI thread.
 
 #include <functional>
 #include <string>
@@ -23,12 +23,12 @@ struct Release {
 struct RepoHit {
     std::string fullName, description, language, url;
     int stars = 0;
-    std::string relTag, relDate;  // ultima release
-    int relState = 0;             // 1 = ok, 2 = nessuna release, -1 = errore
-    int relWanted = 0;            // file .nro/.nsp nell'ultima release
+    std::string relTag, relDate;  // latest release
+    int relState = 0;             // 1 = ok, 2 = no release, -1 = error
+    int relWanted = 0;            // .nro/.nsp files in the latest release
 };
 
-// Esito di una chiamata: ok, oppure messaggio d'errore leggibile.
+// Result of a call: ok, or a readable error message.
 struct Status {
     bool ok = true;
     long http = 200;
@@ -38,31 +38,31 @@ struct Status {
 
 Status releases(const std::string& repo, std::vector<Release>& out, int perPage = 50);
 Status releaseByTag(const std::string& repo, const std::string& tag, Release& out);
-// ultima release, prerelease comprese
+// latest release, prereleases included
 Status latestRelease(const std::string& repo, Release& out, bool& none);
 
-// Ricerca per nome; poi carica l'ultima release di ogni risultato e ordina
-// dalla più recente. progress(i, n, nome) viene chiamata dal thread di lavoro.
+// Search by name; then loads the latest release of every result and sorts
+// newest first. progress(i, n, name) is called from the worker thread.
 Status search(const std::string& query, std::vector<RepoHit>& out, int& totalCount,
               const std::function<void(int, int, const std::string&)>& progress);
 
-// Homebrew più popolari: repository con i topic degli homebrew Switch, per stelle,
-// con l'ultima release di ognuno. onHit riceve ogni repo tenuto appena verificato;
-// progress e onHit vengono chiamate dal thread di lavoro.
+// Most popular homebrew: repositories with the Switch homebrew topics, by stars,
+// with the latest release of each. onHit receives every kept repo as soon as it is checked;
+// progress and onHit are called from the worker thread.
 Status popular(std::vector<RepoHit>& out, const std::function<void(int, int, const std::string&)>& progress,
                const std::function<void(const RepoHit&)>& onHit);
 
-// Solo la ricerca, senza release (per la scansione della SD)
+// Search only, without releases (for the SD scan)
 Status searchRaw(const std::string& query, std::vector<RepoHit>& out, int perPage);
 
-// "owner/repo" da testo libero o URL github.com; false se non valido
+// "owner/repo" from free text or a github.com URL; false if invalid
 bool normalizeRepo(const std::string& in, std::string& out);
 
-std::string fileExt(const std::string& name);  // minuscolo, senza punto
+std::string fileExt(const std::string& name);  // lowercase, without the dot
 bool isWanted(const std::string& name);         // .nro / .nsp
 std::string humanSize(double bytes);
 
-// dove salvare un asset di un repo
+// where to save an asset of a repo
 std::string destDir(const std::string& repo, const std::string& assetName);
 
 }  // namespace gh
